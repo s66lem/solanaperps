@@ -1,0 +1,27 @@
+# Secrets & keys
+.env
+.env.*
+!.env.example
+keys/
+*.keypair.json
+id.json
+
+# Rust / Anchor / Solana
+target/
+.anchor/
+test-ledger/
+**/*.rs.bk
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

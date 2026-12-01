@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0F1A"/>
+      <stop offset="100%" stop-color="#131B2E"/>
+    </linearGradient>
+    <linearGradient id="sol" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#9945FF"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#14F195"/>
+    </linearGradient>
+    <linearGradient id="shieldFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#9945FF" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#14F195" stop-opacity="0.12"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="url(#sol)" stroke-width="3"/>
+  <path d="M64 20 L100 34 V63 C100 86 84 102 64 110 C44 102 28 86 28 63 V34 Z" fill="url(#shieldFill)" stroke="url(#sol)" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M38 78 C48 78, 52 46, 64 46 C76 46, 80 78, 90 78" fill="none" stroke="#14F195" stroke-width="4.5" stroke-linecap="round"/>
+  <line x1="64" y1="36" x2="64" y2="88" stroke="#9945FF" stroke-width="3" stroke-linecap="round" stroke-dasharray="4 4"/>
+  <circle cx="64" cy="46" r="5.5" fill="#14F195" stroke="#0B0F1A" stroke-width="2"/>
+  <circle cx="81" cy="67" r="4.5" fill="#38BDF8" stroke="#0B0F1A" stroke-width="2"/>
+</svg>
