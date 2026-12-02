@@ -60,6 +60,160 @@ export function gaussianPoolDepth(prob: number, effectiveLiquidityUsdg: number):
   return effectiveLiquidityUsdg * gaussianPdf(z);
 }
 
+/**
+ * Equal-TVL Constant-Product AMM (x*y = k) local executable depth at probability P.
+ * CPMM spreads capital quadratically across P(1-P) with lower concentration at event odds
+ * than Paradigm's Gaussian pm-AMM (which targets uniform LVR across price levels).
+ */
+export function cpmmEquivalentDepth(prob: number, effectiveLiquidityUsdg: number): number {
+  const p = Math.min(0.99, Math.max(0.01, prob));
+  const peakPmAmm = gaussianPoolDepth(0.5, effectiveLiquidityUsdg);
+  // Equal locked collateral at 50%: CPMM effective depth decays as 4*P*(1-P)*sqrt(4*P*(1-P)) scaled by ~0.68
+  const q = 4 * p * (1 - p);
+  return peakPmAmm * 0.68 * q * Math.sqrt(q);
+}
+
+/**
+ * Exact USDG capital required to move YES odds from fromProb -> toProb
+ * on PREDICT Gaussian pm-AMM (closed-form reserve y(p) = L*(phi(z) + z*p))
+ * vs an equal-collateral standard CPMM (x*y = k).
+ */
+export function computeSpoofAttackCost(
+  fromProb: number,
+  toProb: number,
+  effectiveLiquidityUsdg: number
+): { pmAmmCostUsdg: number; cpmmCostUsdg: number; advantageMultiple: number } {
+  const p0 = Math.min(0.98, Math.max(0.02, fromProb));
+  const p1 = Math.min(0.98, Math.max(0.02, toProb));
+  if (Math.abs(p1 - p0) < 0.001 || effectiveLiquidityUsdg <= 0) {
+    return { pmAmmCostUsdg: 0, cpmmCostUsdg: 0, advantageMultiple: 1 };
+  }
+  const reserveY = (p: number) => {
+    const z = gaussianInvCdf(p);
+    return effectiveLiquidityUsdg * (gaussianPdf(z) + z * p);
+  };
+  const reserveX = (p: number) => {
+    const z = gaussianInvCdf(p);
+    return effectiveLiquidityUsdg * (gaussianPdf(z) - z * (1 - p));
+  };
+  const pmAmmCostUsdg =
+    p1 > p0 ? Math.max(0, reserveY(p1) - reserveY(p0)) : Math.max(0, reserveX(p1) - reserveX(p0));
+
+  // Equal-TVL CPMM reserves at 50%: C0 = V_pmAMM(0.5)
+  const c0 = gaussianPoolDepth(0.5, effectiveLiquidityUsdg);
+  const cpmmY = (p: number) => c0 * Math.sqrt(p / (1 - p));
+  const cpmmX = (p: number) => c0 * Math.sqrt((1 - p) / p);
+  const cpmmCostUsdg =
+    p1 > p0 ? Math.max(0, cpmmY(p1) - cpmmY(p0)) : Math.max(0, cpmmX(p1) - cpmmX(p0));
+
+  const advantageMultiple = cpmmCostUsdg > 0 ? pmAmmCostUsdg / cpmmCostUsdg : 1;
+  return { pmAmmCostUsdg, cpmmCostUsdg, advantageMultiple };
+}
+
+/**
+ * Exact Drift Protocol maintenance-margin Liquidation Price before & after a reduce-only cut,
+ * plus closed-form Auto-Safe cut needed to survive a target adverse crash without liquidation.
+ */
+export function computeLiqShield(params: {
+  side: "Long" | "Short";
+  baseSize: number;
+  entryPrice: number;
+  liqPrice: number;
+  markPrice: number;
+  cutBase: number;
+  targetCrashPct?: number;
+  mmr?: number;
+}): {
+  liqPriceAfter: number;
+  liqImprovedPct: number;
+  crashBufferBeforePct: number;
+  crashBufferAfterPct: number;
+  safeCutBase: number;
+} {
+  const {
+    side,
+    baseSize,
+    entryPrice,
+    liqPrice,
+    markPrice,
+    cutBase,
+    targetCrashPct = 0.28,
+    mmr = 0.05,
+  } = params;
+
+  const q0 = Math.max(0.0001, baseSize);
+  const dq = Math.min(q0, Math.max(0, cutBase));
+  const q1 = Math.max(0, q0 - dq);
+
+  const crashBufferBeforePct =
+    markPrice > 0
+      ? side === "Long"
+        ? Math.max(0, ((markPrice - liqPrice) / markPrice) * 100)
+        : Math.max(0, ((liqPrice - markPrice) / markPrice) * 100)
+      : 0;
+
+  if (q1 <= 0.0001) {
+    return {
+      liqPriceAfter: 0,
+      liqImprovedPct: 100,
+      crashBufferBeforePct,
+      crashBufferAfterPct: 100,
+      safeCutBase: Number((q0 * 0.5).toFixed(2)),
+    };
+  }
+
+  let liqPriceAfter = liqPrice;
+  let safeCutBase = dq;
+
+  if (side === "Long") {
+    // Derive exact allocated collateral from displayed entry & liq price
+    const c0 = q0 * (entryPrice - liqPrice * (1 - mmr));
+    const realizedPnl = dq * (markPrice - entryPrice);
+    const c1 = c0 + realizedPnl;
+    liqPriceAfter = Math.max(0, (q1 * entryPrice - c1) / (q1 * (1 - mmr)));
+
+    // Closed-form minimum cut dq so liqPriceAfter <= markPrice * (1 - targetCrashPct)
+    const targetLiq = markPrice * (1 - targetCrashPct);
+    const denom = markPrice - targetLiq * (1 - mmr);
+    const num = q0 * (entryPrice - targetLiq * (1 - mmr)) - c0;
+    const rawSafe = denom > 0 ? Math.max(0, Math.min(q0 * 0.85, num / denom)) : q0 * 0.4;
+    safeCutBase = Number(Math.max(q0 * 0.15, rawSafe).toFixed(2));
+  } else {
+    const c0 = q0 * (liqPrice * (1 + mmr) - entryPrice);
+    const realizedPnl = dq * (entryPrice - markPrice);
+    const c1 = c0 + realizedPnl;
+    liqPriceAfter = Math.max(markPrice, (c1 + q1 * entryPrice) / (q1 * (1 + mmr)));
+
+    const targetLiq = markPrice * (1 + targetCrashPct);
+    const denom = targetLiq * (1 + mmr) - markPrice;
+    const num = q0 * (targetLiq * (1 + mmr) - entryPrice) - c0;
+    const rawSafe = denom > 0 ? Math.max(0, Math.min(q0 * 0.85, num / denom)) : q0 * 0.4;
+    safeCutBase = Number(Math.max(q0 * 0.15, rawSafe).toFixed(2));
+  }
+
+  const liqImprovedPct =
+    liqPrice > 0
+      ? side === "Long"
+        ? ((liqPrice - liqPriceAfter) / liqPrice) * 100
+        : ((liqPriceAfter - liqPrice) / liqPrice) * 100
+      : 0;
+
+  const crashBufferAfterPct =
+    markPrice > 0
+      ? side === "Long"
+        ? Math.max(0, ((markPrice - liqPriceAfter) / markPrice) * 100)
+        : Math.max(0, ((liqPriceAfter - markPrice) / markPrice) * 100)
+      : 0;
+
+  return {
+    liqPriceAfter,
+    liqImprovedPct,
+    crashBufferBeforePct,
+    crashBufferAfterPct,
+    safeCutBase,
+  };
+}
+
 /** Compute exact hedge coverage & residual gap for a perp position + pm-AMM pool. */
 export function computeHedgeBreakdown(params: {
   notionalUsd: number;

@@ -22,6 +22,7 @@ interface TaperChartSvgProps {
   triggerProb: number; // 0..1
   direction: "AboveOrEqual" | "BelowOrEqual";
   timeframe?: string;
+  sourceLabel?: string;
   activeIndex?: number;
   onSelectIndex?: (idx: number) => void;
 }
@@ -530,6 +531,7 @@ export function TaperChartSvg({
   triggerProb,
   direction,
   timeframe,
+  sourceLabel = "Solana DEX (Orca)",
   activeIndex,
   onSelectIndex,
 }: TaperChartSvgProps) {
@@ -569,7 +571,7 @@ export function TaperChartSvg({
       <div className="h-7 px-3.5 border-b border-[#161A22] flex items-center justify-between gap-3 text-[11px] font-mono-num shrink-0 overflow-hidden">
         {/* Desktop (>= sm) */}
         <div className="hidden sm:flex items-center gap-x-2.5 text-[#848E9C] whitespace-nowrap overflow-hidden min-w-0">
-          <span className="text-[#5E6673]">Coinbase Spot</span>
+          <span className="text-[#5E6673]">{sourceLabel}</span>
           <span>
             O <span className={isFocusUp ? "text-[#0ECB81]" : "text-[#F6465D]"}>{fmtAxisPrice(focus.open)}</span>
           </span>
