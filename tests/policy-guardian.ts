@@ -1,6 +1,6 @@
 import * as anchor from "@coral-xyz/anchor";
 import { Program, BN } from "@coral-xyz/anchor";
-import { Keypair, PublicKey, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { expect } from "chai";
 
 const POLICY_SEED = Buffer.from("policy");
@@ -691,5 +691,167 @@ describe("policy-guardian (Audit-hardened Drift v2 delegate CPI + PREDICT pm-AMM
         .rpc(),
       "AccountNotInitialized"
     );
+  });
+
+  it("7. pays escrowed SOL crank bounty atomically to permissionless searcher on verified cut", async () => {
+    const p3 = policyPdaFor(3);
+    const bountyLamports = 5_000_000; // 0.005 SOL
+
+    await guardian.methods
+      .registerPolicy({
+        driftSubAccountId: subAccountId,
+        perpMarketIndex: solPerpMarketIndex,
+        trancheId: 3,
+        keeper: PublicKey.default, // Permissionless crank mode!
+        triggerDirection: { aboveOrEqual: {} },
+        triggerProbBps: 7000,
+        minPoolCollateral: new BN(500_000_000),
+        minExecutableDepthUsdg: new BN(150_000_000),
+        maxLiqRatioBps: 10000,
+        maxReduceBase: BASE_1_SOL.divn(2), // -0.5 SOL (+2.0 -> +1.5 SOL)
+        minFillBps: 5000,
+        maxSlippageBps: 200,
+        minExecPrice: new BN(140_000_000),
+        maxExecPrice: new BN(0),
+        minArmSlots: new BN(0),
+        expiryTs: new BN(0),
+        crankBountyLamports: new BN(bountyLamports),
+        cancelRestingOrders: false,
+        secondaryPmAmmPool: PublicKey.default,
+        copulaCorrBps: 0,
+        secondaryMinDepthUsdg: new BN(0),
+      })
+      .accounts({
+        owner: owner.publicKey,
+        policy: p3,
+        delegateAuthority: delegatePda,
+        driftUser: driftUserAcct.publicKey,
+        pmAmmPool: pmPoolAcct.publicKey,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([owner])
+      .rpc();
+
+    const searcherBefore = await provider.connection.getBalance(stranger.publicKey);
+
+    // Total stranger (NOT owner, NOT designated keeper) executes cut and collects SOL bounty!
+    await guardian.methods
+      .executeProtection({ limitPrice: new BN(147_500_000) })
+      .accounts({
+        keeper: stranger.publicKey,
+        policy: p3,
+        delegateAuthority: delegatePda,
+        pmAmmPool: pmPoolAcct.publicKey,
+        pmAmmYesReserve: yesReserveAcct.publicKey,
+        pmAmmNoReserve: noReserveAcct.publicKey,
+        driftProgram: mockVenue.programId,
+        driftState: mockStatePda,
+        driftPerpMarket: driftPerpMarketAcct.publicKey,
+        driftUser: driftUserAcct.publicKey,
+        driftUserStats: driftUserStatsAcct.publicKey,
+      })
+      .signers([stranger])
+      .rpc();
+
+    const searcherAfter = await provider.connection.getBalance(stranger.publicKey);
+    const userInfo = await provider.connection.getAccountInfo(driftUserAcct.publicKey);
+    expect(readDriftBaseAssetAmount(userInfo!.data).toString()).to.equal("1500000000"); // +1.5 SOL
+    // Searcher net balance increased by ~0.005 SOL bounty (minus ~5000 lamport tx fee)
+    expect(searcherAfter - searcherBefore).to.be.greaterThan(bountyLamports - 50_000);
+    const p3State = await (guardian.account as any).protectionPolicy.fetch(p3);
+    expect(p3State.executed).to.equal(true);
+    expect(p3State.crankBountyLamports.toNumber()).to.equal(0);
+  });
+
+  it("8. enforces 2-Pool Gaussian Copula Phi_2(z1,z2;rho) end-to-end fill and rejects missing secondary pool", async () => {
+    const p4 = policyPdaFor(4);
+
+    await guardian.methods
+      .registerPolicy({
+        driftSubAccountId: subAccountId,
+        perpMarketIndex: solPerpMarketIndex,
+        trancheId: 4,
+        keeper: PublicKey.default,
+        triggerDirection: { aboveOrEqual: {} },
+        triggerProbBps: 7000, // Joint Phi_2(1.0, 1.0; +0.45) ~= 74.6% >= 70%
+        minPoolCollateral: new BN(500_000_000),
+        minExecutableDepthUsdg: new BN(150_000_000),
+        maxLiqRatioBps: 10000,
+        maxReduceBase: BASE_1_SOL.divn(2), // -0.5 SOL (+1.5 -> +1.0 SOL)
+        minFillBps: 5000,
+        maxSlippageBps: 200,
+        minExecPrice: new BN(140_000_000),
+        maxExecPrice: new BN(0),
+        minArmSlots: new BN(0),
+        expiryTs: new BN(0),
+        crankBountyLamports: new BN(0),
+        cancelRestingOrders: false,
+        secondaryPmAmmPool: pmPoolAcct.publicKey,
+        copulaCorrBps: 4500, // rho = +0.45
+        secondaryMinDepthUsdg: new BN(150_000_000),
+      })
+      .accounts({
+        owner: owner.publicKey,
+        policy: p4,
+        delegateAuthority: delegatePda,
+        driftUser: driftUserAcct.publicKey,
+        pmAmmPool: pmPoolAcct.publicKey,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([owner])
+      .rpc();
+
+    // Missing secondary pool accounts -> rejected fail-closed
+    await expectError(
+      guardian.methods
+        .executeProtection({ limitPrice: new BN(147_500_000) })
+        .accounts({
+          keeper: stranger.publicKey,
+          policy: p4,
+          delegateAuthority: delegatePda,
+          pmAmmPool: pmPoolAcct.publicKey,
+          pmAmmYesReserve: yesReserveAcct.publicKey,
+          pmAmmNoReserve: noReserveAcct.publicKey,
+          driftProgram: mockVenue.programId,
+          driftState: mockStatePda,
+          driftPerpMarket: driftPerpMarketAcct.publicKey,
+          driftUser: driftUserAcct.publicKey,
+          driftUserStats: driftUserStatsAcct.publicKey,
+        })
+        .signers([stranger])
+        .rpc(),
+      "MissingSecondaryPoolAccounts"
+    );
+
+    // Valid 2-pool Copula execution with secondary pool in remaining_accounts[0..3]
+    await guardian.methods
+      .executeProtection({ limitPrice: new BN(147_500_000) })
+      .preInstructions([ComputeBudgetProgram.setComputeUnitLimit({ units: 450_000 })])
+      .accounts({
+        keeper: stranger.publicKey,
+        policy: p4,
+        delegateAuthority: delegatePda,
+        pmAmmPool: pmPoolAcct.publicKey,
+        pmAmmYesReserve: yesReserveAcct.publicKey,
+        pmAmmNoReserve: noReserveAcct.publicKey,
+        driftProgram: mockVenue.programId,
+        driftState: mockStatePda,
+        driftPerpMarket: driftPerpMarketAcct.publicKey,
+        driftUser: driftUserAcct.publicKey,
+        driftUserStats: driftUserStatsAcct.publicKey,
+      })
+      .remainingAccounts([
+        { pubkey: pmPoolAcct.publicKey, isSigner: false, isWritable: false },
+        { pubkey: yesReserveAcct.publicKey, isSigner: false, isWritable: false },
+        { pubkey: noReserveAcct.publicKey, isSigner: false, isWritable: false },
+      ])
+      .signers([stranger])
+      .rpc();
+
+    const userInfo = await provider.connection.getAccountInfo(driftUserAcct.publicKey);
+    expect(readDriftBaseAssetAmount(userInfo!.data).toString()).to.equal(BASE_1_SOL.toString()); // +1.0 SOL
+    const p4State = await (guardian.account as any).protectionPolicy.fetch(p4);
+    expect(p4State.executed).to.equal(true);
+    expect(p4State.executedProbBps).to.be.greaterThan(7400); // Joint Phi_2(1,1;+0.45) ~= 74.6%
   });
 });

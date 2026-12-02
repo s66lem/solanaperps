@@ -1,6 +1,29 @@
 # Taper — Event-Aware Perp Sleeve
 
+[![Taper CI & Live Devnet Verifier](https://github.com/s66lem/solanaperps/actions/workflows/ci.yml/badge.svg)](https://github.com/s66lem/solanaperps/actions/workflows/ci.yml)
+
 Non-custodial Solana perpetual-futures risk sleeve bridging **Drift Protocol v2**, **PREDICT Spark `pm-AMM`** (`EwanSpark/pmAMM`), and **OrbitFlare WebSockets**. Taper narrows leveraged perp exposure smoothly along live Gaussian prediction-market depth before binary event cascades hit.
+
+![Taper Terminal — 2-Pool Gaussian Copula, Permissionless Bounty, Re-Entry Lockout, Sleeve EV & 8/8 Devnet Attack Matrix](assets/screenshots/terminal-hero.png)
+
+<details>
+<summary>More views: Desk Command Bar (⌘K) Live 5-PDA Devnet Inspector & PREDICT Gaussian Depth Lab</summary>
+
+![Desk Command Bar (⌘K) — Live 5-PDA Devnet Inspector & Polymarket Cross-Venue Basis](assets/screenshots/cmdk-inspector.png)
+
+![PREDICT Gaussian pm-AMM vs Equal-TVL CPMM Depth Lab & Leaf-Drop Time-Decay](assets/screenshots/depth-lab.png)
+
+</details>
+
+```mermaid
+flowchart LR
+  Trader["Trader Wallet"] -->|"1 Atomic Tx: Delegate + Policy PDA + Optional SOL Bounty"| PG["Policy Guardian V2 (EQZDeUDM...)"]
+  PM["PREDICT Spark pm-AMM Pools (Primary + Optional 2nd Pool)"] -->|"On-Chain 128-bit Phi(z), V(P), Phi_2(z1,z2;rho)"| PG
+  Searcher["Owner / Keeper / Permissionless Searcher"] -->|"Phase 1: arm_protection (+4..+154 slot window)"| PG
+  Searcher -->|"Phase 2: execute_protection (collects SOL bounty)"| PG
+  PG -->|"PDA-Signed CPI: cancel_orders (Lockout) + reduce_only IOC"| Drift["Drift Protocol v2 User Subaccount"]
+  Drift -->|"Post-CPI Exposure Drop & Min-Fill Assertion"| PG
+```
 
 ## Core Mechanism
 
@@ -19,6 +42,7 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
 Verify all 27 live Solana Devnet accounts, Gaussian quote math, positive lifecycle transactions, 1-tx 3-step Gaussian Ladder, Permissionless 2-Pool Gaussian Copula crank + bounty refund, and 8/8 on-chain attack rejections directly from public Solana Devnet RPC (no wallet or API key required):
 ```bash
 pnpm verify
+pnpm scan   # Live Devnet permissionless searcher bounty scanner (decodes V1+V2 PDAs)
 ```
 
 ## Program IDs & Live Solana Devnet Proofs
@@ -87,13 +111,13 @@ cp .env.example .env.local
 
 ### 2. Anchor Program & Tests (WSL / Linux)
 ```bash
-# Rust fixed-point Gaussian + Drift layout unit tests (5/5 passing)
-cargo test -p policy-guardian
+# Rust fixed-point Gaussian + Bivariate Copula + Drift layout tests (7/7 passing, 20k states)
+cargo test -p policy-guardian --lib -- --nocapture
 
 # Production SBF build (hardcoded Drift v2 + PREDICT pm-AMM program IDs)
 anchor build -p policy_guardian
 
-# Full Anchor integration test suite (6/6 passing)
+# Full Anchor integration test suite (8/8 passing: includes permissionless bounty payout + 2-pool Copula fill)
 anchor build -p policy_guardian --no-idl -- --features custom-program-ids
 anchor test --skip-build
 ```

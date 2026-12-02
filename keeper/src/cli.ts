@@ -59,7 +59,71 @@ interface TelemetryState {
   } | null;
 }
 
+const POLICY_DISC = Buffer.from([162, 197, 49, 149, 67, 19, 145, 78]);
+
+async function runPermissionlessScanner(devnetRpcUrl: string) {
+  const conn = new Connection(devnetRpcUrl, "confirmed");
+  console.log(`\n=== TAPER PERMISSIONLESS SEARCHER BOUNTY SCANNER (${devnetRpcUrl}) ===\n`);
+  const accts = await conn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID);
+  const policies = accts
+    .filter((a) => a.account.data.length >= 236 && a.account.data.subarray(0, 8).equals(POLICY_DISC))
+    .map((a) => {
+      const d = a.account.data;
+      const keeper = new PublicKey(d.subarray(40, 72)).toBase58();
+      const trancheId = d[108];
+      const triggerProbPct = d.readUInt16LE(142) / 100;
+      const minDepthUsdg = Number(d.readBigUInt64LE(152)) / 1e6;
+      const maxReduceSol = Number(d.readBigUInt64LE(162)) / 1e9;
+      const armedSlot = Number(d.readBigUInt64LE(198));
+      const active = d[214] !== 0;
+      const executed = d[215] !== 0;
+      const hasV2 = d.length >= 287;
+      const bountySol = hasV2 ? Number(d.readBigUInt64LE(236)) / 1e9 : 0;
+      const lockout = hasV2 ? d[244] !== 0 : false;
+      const secPool = hasV2 ? new PublicKey(d.subarray(245, 277)).toBase58() : PublicKey.default.toBase58();
+      const corrBps = hasV2 ? d.readInt16LE(277) : 0;
+      return {
+        pda: a.pubkey.toBase58(),
+        trancheId,
+        permissionless: keeper === PublicKey.default.toBase58(),
+        bountySol,
+        lockout,
+        isCopula: secPool !== PublicKey.default.toBase58(),
+        corrBps,
+        triggerProbPct,
+        minDepthUsdg,
+        maxReduceSol,
+        armedSlot,
+        status: executed ? "EXECUTED" : !active ? "INACTIVE" : armedSlot > 0 ? `ARMED@${armedSlot}` : "STANDING",
+      };
+    })
+    .sort((a, b) => b.bountySol - a.bountySol || a.trancheId - b.trancheId);
+
+  let totalBountySol = 0;
+  for (const p of policies) {
+    if (p.permissionless) totalBountySol += p.bountySol;
+    const mode = p.isCopula ? `Copula(rho=${(p.corrBps / 10000).toFixed(2)})` : "Single";
+    const flags = [
+      p.permissionless ? `PERMISSIONLESS (${p.bountySol.toFixed(4)} SOL)` : "Owner-Keyed",
+      p.lockout ? "ReEntryLockout" : null,
+      mode,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    console.log(
+      `[T${String(p.trancheId).padStart(2, "0")}] ${p.pda} | >=${p.triggerProbPct}% | -${p.maxReduceSol} SOL | minDepth=$${p.minDepthUsdg} | ${p.status} | ${flags}`
+    );
+  }
+  console.log(
+    `\nDiscovered ${policies.length} live Devnet Policy PDAs (${policies.filter((p) => p.permissionless).length} permissionless, ${totalBountySol.toFixed(4)} SOL total escrowed crank bounties).\n`
+  );
+}
+
 async function main() {
+  if (process.argv.includes("--scan")) {
+    await runPermissionlessScanner(DEVNET_RPC_URL);
+    return;
+  }
   const isSmoke = process.argv.includes("--smoke");
   const portArgIdx = process.argv.indexOf("--api-port");
   const apiPort = portArgIdx >= 0 ? Number(process.argv[portArgIdx + 1]) : 0;

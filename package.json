@@ -5,6 +5,7 @@
   "description": "Taper — Non-custodial Event-Aware Perp Sleeve (Drift v2 + PREDICT pm-AMM + OrbitFlare)",
   "scripts": {
     "verify": "node scripts/verify-devnet.mjs",
+    "scan": "pnpm --dir keeper scan",
     "test:anchor": "ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts",
     "probe:devnet": "node scripts/probe-devnet.mjs",
     "bench:orbitflare": "node scripts/benchmark-orbitflare.mjs",

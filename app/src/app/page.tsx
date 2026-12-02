@@ -2587,9 +2587,10 @@ export default function TaperTerminalPage() {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#848E9C] font-sans">Liq. Price Shield</span>
+                    <span className="text-[#848E9C] font-sans">Liq. Shield (vs Cash)</span>
                     <span className="text-[#0ECB81]">
-                      ${fmtPrice(selectedRule.liqPrice)} → ${fmtPrice(liqShield.liqPriceAfter)}
+                      ${fmtPrice(selectedRule.liqPrice)}→${fmtPrice(liqShield.liqPriceAfter)}{" "}
+                      <span className="text-[#687282]">(+${liqShield.cashCallUsdcToSurvive} eq.)</span>
                     </span>
                   </div>
                   <div className="flex justify-between">

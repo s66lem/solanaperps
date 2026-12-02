@@ -219,6 +219,8 @@ export function computeLiqShield(params: {
   crashBufferBeforePct: number;
   crashBufferAfterPct: number;
   safeCutBase: number;
+  /** Exact USDC collateral deposit required to achieve the same post-cut liq price WITHOUT reducing size */
+  cashCallUsdcToSurvive: number;
 } {
   const {
     side,
@@ -249,11 +251,13 @@ export function computeLiqShield(params: {
       crashBufferBeforePct,
       crashBufferAfterPct: 100,
       safeCutBase: Number((q0 * 0.5).toFixed(2)),
+      cashCallUsdcToSurvive: Math.max(0, Number((q0 * liqPrice * (1 - mmr)).toFixed(0))),
     };
   }
 
   let liqPriceAfter = liqPrice;
   let safeCutBase = dq;
+  let cashCallUsdcToSurvive = 0;
 
   if (side === "Long") {
     // Derive exact allocated collateral from displayed entry & liq price
@@ -261,6 +265,8 @@ export function computeLiqShield(params: {
     const realizedPnl = dq * (markPrice - entryPrice);
     const c1 = c0 + realizedPnl;
     liqPriceAfter = Math.max(0, (q1 * entryPrice - c1) / (q1 * (1 - mmr)));
+    // Exact USDC cash call to move unreduced position's liqPrice down to liqPriceAfter
+    cashCallUsdcToSurvive = Math.max(0, q0 * (liqPrice - liqPriceAfter) * (1 - mmr));
 
     // Closed-form minimum cut dq so liqPriceAfter <= markPrice * (1 - targetCrashPct)
     const targetLiq = markPrice * (1 - targetCrashPct);
@@ -273,6 +279,7 @@ export function computeLiqShield(params: {
     const realizedPnl = dq * (entryPrice - markPrice);
     const c1 = c0 + realizedPnl;
     liqPriceAfter = Math.max(markPrice, (c1 + q1 * entryPrice) / (q1 * (1 + mmr)));
+    cashCallUsdcToSurvive = Math.max(0, q0 * (liqPriceAfter - liqPrice) * (1 + mmr));
 
     const targetLiq = markPrice * (1 + targetCrashPct);
     const denom = targetLiq * (1 + mmr) - markPrice;
@@ -301,6 +308,7 @@ export function computeLiqShield(params: {
     crashBufferBeforePct,
     crashBufferAfterPct,
     safeCutBase,
+    cashCallUsdcToSurvive: Math.round(cashCallUsdcToSurvive),
   };
 }
 
