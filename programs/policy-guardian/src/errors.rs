@@ -100,4 +100,10 @@ pub enum PolicyGuardianError {
 
     #[msg("Two-phase arm window expired (re-arm required to prevent stale-arm flash-loan bypass)")]
     ArmWindowExpired,
+
+    #[msg("Gaussian Copula correlation must be within [-9500, +9500] bps")]
+    InvalidCopulaCorrelation,
+
+    #[msg("Missing secondary PREDICT pm-AMM pool/reserve accounts for 2-pool Gaussian Copula")]
+    MissingSecondaryPoolAccounts,
 }

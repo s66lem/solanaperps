@@ -15,6 +15,7 @@ interface LiveDevnetPoolEntry {
 }
 
 let cachedPools: { at: number; items: LiveDevnetPoolEntry[] } | null = null;
+let cachedPolymarket: { at: number; probYes: number; title: string; live: boolean } | null = null;
 
 function readEnvLocal(): Record<string, string> {
   const candidates = [
@@ -250,6 +251,43 @@ export async function GET() {
     };
   }
 
+  // Cross-venue Polymarket Gamma API lookup for live FOMC / Fed odds basis comparison (60s cache)
+  let polymarketRef = cachedPolymarket ?? {
+    at: 0,
+    probYes: 0.68,
+    title: "Fed holds rates steady",
+    live: false,
+  };
+  if (!cachedPolymarket || Date.now() - cachedPolymarket.at > 60_000) {
+    try {
+      const pmRes = await fetch(
+        "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=25&order=volume24hr&ascending=false",
+        { signal: AbortSignal.timeout(3000), cache: "no-store" }
+      );
+      if (pmRes.ok) {
+        const list = (await pmRes.json()) as any[];
+        const match =
+          list.find((m) => /fed|fomc|interest rate|bps|cpi/i.test(String(m?.question || ""))) ||
+          list.find((m) => Array.isArray(JSON.parse(m?.outcomePrices || "[]")));
+        if (match) {
+          const prices = JSON.parse(match.outcomePrices || "[]");
+          const p = Number(prices[0]);
+          if (Number.isFinite(p) && p > 0.01 && p < 0.99) {
+            polymarketRef = {
+              at: Date.now(),
+              probYes: Number(p.toFixed(4)),
+              title: String(match.question || "Polymarket Macro Ref").slice(0, 48),
+              live: true,
+            };
+            cachedPolymarket = polymarketRef;
+          }
+        }
+      }
+    } catch {
+      // non-fatal fallback
+    }
+  }
+
   return NextResponse.json({
     provider: usingOrbitFlare ? "OrbitFlare Mainnet" : "Public Mainnet RPC",
     orbitflareOk,
@@ -262,6 +300,11 @@ export async function GET() {
     },
     devnetPool,
     devnetPools,
+    polymarketRef: {
+      probYes: polymarketRef.probYes,
+      title: polymarketRef.title,
+      live: polymarketRef.live,
+    },
     policyGuardianProgramId: "EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc",
     pmAmmProgramId: "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV",
     driftProgramId: "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH",

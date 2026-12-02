@@ -3,15 +3,15 @@ use anchor_lang::solana_program::program::invoke_signed;
 
 use crate::constants::{
     BPS_DENOMINATOR, DELEGATE_SEED, DRIFT_PROGRAM_ID, MAX_ARM_WINDOW_SLOTS, PM_AMM_PROGRAM_ID,
-    POLICY_SEED,
+    PM_AMM_SCALE, POLICY_SEED,
 };
 use crate::drift::{
-    build_place_and_take_reduce_only_ix, parse_drift_perp_market_oracle_price,
-    parse_drift_user_position, validate_limit_price, DriftPositionDirection,
-    DRIFT_SUCCESS_CONDITION_PARTIAL_FILL,
+    build_cancel_perp_orders_ix, build_place_and_take_reduce_only_ix,
+    parse_drift_perp_market_oracle_price, parse_drift_user_position, validate_limit_price,
+    DriftPositionDirection, DRIFT_SUCCESS_CONDITION_PARTIAL_FILL,
 };
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{parse_pm_amm_pool, parse_token_account_amount};
+use crate::pm_amm::{gaussian_bivariate_cdf, parse_pm_amm_pool, parse_token_account_amount};
 use crate::state::{PolicyExecuted, ProtectionPolicy, TriggerDirection};
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
@@ -24,7 +24,8 @@ pub struct ExecuteProtectionArgs {
 
 #[derive(Accounts)]
 pub struct ExecuteProtection<'info> {
-    /// Authorized keeper or policy owner triggering protection
+    /// Authorized keeper, policy owner, or any permissionless searcher (receives optional SOL crank bounty)
+    #[account(mut)]
     pub keeper: Signer<'info>,
 
     #[account(
@@ -92,8 +93,11 @@ pub fn handler<'info>(
         PolicyGuardianError::PolicyAlreadyExecuted
     );
     require!(policy.active, PolicyGuardianError::PolicyInactive);
+    // Permissionless crank mode when `policy.keeper == Pubkey::default()`
     require!(
-        ctx.accounts.keeper.key() == policy.keeper || ctx.accounts.keeper.key() == policy.owner,
+        policy.keeper == Pubkey::default()
+            || ctx.accounts.keeper.key() == policy.keeper
+            || ctx.accounts.keeper.key() == policy.owner,
         PolicyGuardianError::UnauthorizedCaller
     );
     if policy.expiry_ts > 0 {
@@ -208,9 +212,76 @@ pub fn handler<'info>(
         );
     }
 
+    // Optional 2-Pool Gaussian Copula Composite Trigger:
+    // Consumes remaining_accounts[0..3] as [secondary_pool, secondary_yes, secondary_no];
+    // remaining_accounts[3..] are forwarded to Drift CPI.
+    let (effective_prob_bps, drift_remaining_accounts) =
+        if policy.secondary_pm_amm_pool != Pubkey::default() {
+            require!(
+                ctx.remaining_accounts.len() >= 3,
+                PolicyGuardianError::MissingSecondaryPoolAccounts
+            );
+            let sec_pool_acc = &ctx.remaining_accounts[0];
+            let sec_yes_acc = &ctx.remaining_accounts[1];
+            let sec_no_acc = &ctx.remaining_accounts[2];
+
+            #[cfg(not(feature = "custom-program-ids"))]
+            require_keys_eq!(
+                *sec_pool_acc.owner,
+                PM_AMM_PROGRAM_ID,
+                PolicyGuardianError::InvalidPmAmmPool
+            );
+            require_keys_eq!(
+                sec_pool_acc.key(),
+                policy.secondary_pm_amm_pool,
+                PolicyGuardianError::InvalidPmAmmPool
+            );
+
+            let sec_quote = {
+                let s_data = sec_pool_acc.try_borrow_data()?;
+                let s_pool = parse_pm_amm_pool(&s_data)?;
+                require_keys_eq!(
+                    sec_yes_acc.key(),
+                    s_pool.yes_reserve,
+                    PolicyGuardianError::InvalidPmAmmReserve
+                );
+                require_keys_eq!(
+                    sec_no_acc.key(),
+                    s_pool.no_reserve,
+                    PolicyGuardianError::InvalidPmAmmReserve
+                );
+                let sy_data = sec_yes_acc.try_borrow_data()?;
+                let sn_data = sec_no_acc.try_borrow_data()?;
+                s_pool.evaluate_quote(
+                    parse_token_account_amount(&sy_data)?,
+                    parse_token_account_amount(&sn_data)?,
+                    clock.unix_timestamp,
+                )?
+            };
+
+            require!(
+                sec_quote.executable_depth_usdg >= policy.secondary_min_depth_usdg,
+                PolicyGuardianError::InsufficientExecutableDepth
+            );
+
+            let joint_fp = gaussian_bivariate_cdf(
+                pm_quote.z_score,
+                sec_quote.z_score,
+                policy.copula_corr_bps,
+            )?;
+            let joint_bps = ((joint_fp
+                .checked_mul(BPS_DENOMINATOR as u128)
+                .ok_or(PolicyGuardianError::MathOverflow)?)
+                / PM_AMM_SCALE)
+                .min(BPS_DENOMINATOR as u128) as u16;
+            (joint_bps, &ctx.remaining_accounts[3..])
+        } else {
+            (pm_quote.prob_bps, ctx.remaining_accounts)
+        };
+
     let threshold_crossed = match policy.trigger_direction {
-        TriggerDirection::AboveOrEqual => pm_quote.prob_bps >= policy.trigger_prob_bps,
-        TriggerDirection::BelowOrEqual => pm_quote.prob_bps <= policy.trigger_prob_bps,
+        TriggerDirection::AboveOrEqual => effective_prob_bps >= policy.trigger_prob_bps,
+        TriggerDirection::BelowOrEqual => effective_prob_bps <= policy.trigger_prob_bps,
     };
     require!(
         threshold_crossed,
@@ -260,31 +331,6 @@ pub fn handler<'info>(
         policy.max_exec_price,
     )?;
 
-    // 7. Execute PDA-signed Drift reduce-only IOC place_and_take_perp_order CPI
-    let cpi_ix = build_place_and_take_reduce_only_ix(
-        ctx.accounts.drift_program.key(),
-        ctx.accounts.drift_state.key(),
-        ctx.accounts.drift_user.key(),
-        ctx.accounts.drift_user_stats.key(),
-        ctx.accounts.delegate_authority.key(),
-        ctx.remaining_accounts,
-        policy.perp_market_index,
-        reduce_direction,
-        effective_reduce_base,
-        args.limit_price,
-        Some(DRIFT_SUCCESS_CONDITION_PARTIAL_FILL),
-    )?;
-
-    let mut account_infos = Vec::with_capacity(5 + ctx.remaining_accounts.len());
-    account_infos.push(ctx.accounts.drift_program.to_account_info());
-    account_infos.push(ctx.accounts.drift_state.to_account_info());
-    account_infos.push(ctx.accounts.drift_user.to_account_info());
-    account_infos.push(ctx.accounts.drift_user_stats.to_account_info());
-    account_infos.push(ctx.accounts.delegate_authority.to_account_info());
-    for acc in ctx.remaining_accounts.iter() {
-        account_infos.push(acc.to_account_info());
-    }
-
     let sub_account_le = policy.drift_sub_account_id.to_le_bytes();
     let delegate_bump = [policy.delegate_bump];
     let signer_seeds: &[&[u8]] = &[
@@ -293,6 +339,59 @@ pub fn handler<'info>(
         &sub_account_le,
         &delegate_bump,
     ];
+
+    // 7a. Re-Entry Lockout: atomically cancel resting Drift orders in the position-rebuilding direction
+    // so resting bids/asks cannot refill the exposure right after the event cut fires.
+    if policy.cancel_resting_orders {
+        let rebuilding_direction = if before.perp_base_asset_amount > 0 {
+            DriftPositionDirection::Long
+        } else {
+            DriftPositionDirection::Short
+        };
+        let cancel_ix = build_cancel_perp_orders_ix(
+            ctx.accounts.drift_program.key(),
+            ctx.accounts.drift_state.key(),
+            ctx.accounts.drift_user.key(),
+            ctx.accounts.delegate_authority.key(),
+            drift_remaining_accounts,
+            policy.perp_market_index,
+            rebuilding_direction,
+        )?;
+        let mut cancel_infos = Vec::with_capacity(4 + drift_remaining_accounts.len());
+        cancel_infos.push(ctx.accounts.drift_program.to_account_info());
+        cancel_infos.push(ctx.accounts.drift_state.to_account_info());
+        cancel_infos.push(ctx.accounts.drift_user.to_account_info());
+        cancel_infos.push(ctx.accounts.delegate_authority.to_account_info());
+        for acc in drift_remaining_accounts.iter() {
+            cancel_infos.push(acc.to_account_info());
+        }
+        invoke_signed(&cancel_ix, &cancel_infos, &[signer_seeds])?;
+    }
+
+    // 7b. Execute PDA-signed Drift reduce-only IOC place_and_take_perp_order CPI
+    let cpi_ix = build_place_and_take_reduce_only_ix(
+        ctx.accounts.drift_program.key(),
+        ctx.accounts.drift_state.key(),
+        ctx.accounts.drift_user.key(),
+        ctx.accounts.drift_user_stats.key(),
+        ctx.accounts.delegate_authority.key(),
+        drift_remaining_accounts,
+        policy.perp_market_index,
+        reduce_direction,
+        effective_reduce_base,
+        args.limit_price,
+        Some(DRIFT_SUCCESS_CONDITION_PARTIAL_FILL),
+    )?;
+
+    let mut account_infos = Vec::with_capacity(5 + drift_remaining_accounts.len());
+    account_infos.push(ctx.accounts.drift_program.to_account_info());
+    account_infos.push(ctx.accounts.drift_state.to_account_info());
+    account_infos.push(ctx.accounts.drift_user.to_account_info());
+    account_infos.push(ctx.accounts.drift_user_stats.to_account_info());
+    account_infos.push(ctx.accounts.delegate_authority.to_account_info());
+    for acc in drift_remaining_accounts.iter() {
+        account_infos.push(acc.to_account_info());
+    }
 
     invoke_signed(&cpi_ix, &account_infos, &[signer_seeds])?;
 
@@ -333,14 +432,31 @@ pub fn handler<'info>(
         PolicyGuardianError::InsufficientFillRatio
     );
 
-    // 9. Consume policy atomically so double-trigger is impossible
-    let policy_mut = &mut ctx.accounts.policy;
-    policy_mut.active = false;
-    policy_mut.executed = true;
-    policy_mut.executed_at = clock.unix_timestamp;
-    policy_mut.executed_base_delta = actual_reduced;
-    policy_mut.executed_prob_bps = pm_quote.prob_bps;
+    // 9. Consume policy atomically so double-trigger is impossible & pay optional crank bounty
+    let bounty = ctx.accounts.policy.crank_bounty_lamports;
+    {
+        let policy_mut = &mut ctx.accounts.policy;
+        policy_mut.active = false;
+        policy_mut.executed = true;
+        policy_mut.executed_at = clock.unix_timestamp;
+        policy_mut.executed_base_delta = actual_reduced;
+        policy_mut.executed_prob_bps = effective_prob_bps;
+        policy_mut.crank_bounty_lamports = 0;
+    }
 
+    if bounty > 0 {
+        let policy_info = ctx.accounts.policy.to_account_info();
+        let keeper_info = ctx.accounts.keeper.to_account_info();
+        let min_rent = Rent::get()?.minimum_balance(policy_info.data_len());
+        let available = policy_info.lamports().saturating_sub(min_rent);
+        let payout = bounty.min(available);
+        if payout > 0 {
+            **policy_info.try_borrow_mut_lamports()? -= payout;
+            **keeper_info.try_borrow_mut_lamports()? += payout;
+        }
+    }
+
+    let policy_mut = &ctx.accounts.policy;
     emit!(PolicyExecuted {
         policy: policy_mut.key(),
         owner: policy_mut.owner,
@@ -349,7 +465,7 @@ pub fn handler<'info>(
         perp_market_index: policy_mut.perp_market_index,
         tranche_id: policy_mut.tranche_id,
         pm_amm_pool: policy_mut.pm_amm_pool,
-        observed_prob_bps: pm_quote.prob_bps,
+        observed_prob_bps: effective_prob_bps,
         observed_pool_collateral: pm_quote.total_collateral,
         observed_depth_usdg: pm_quote.executable_depth_usdg,
         onchain_oracle_price,

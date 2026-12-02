@@ -16,7 +16,7 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
 
 ## 30-Second One-Command Judge Verification
 
-Verify all 21 live Solana Devnet accounts, Gaussian quote math, positive lifecycle transactions, 1-tx 3-step Gaussian Ladder, and 7/7 on-chain attack rejections directly from public Solana Devnet RPC (no wallet or API key required):
+Verify all 27 live Solana Devnet accounts, Gaussian quote math, positive lifecycle transactions, 1-tx 3-step Gaussian Ladder, Permissionless 2-Pool Gaussian Copula crank + bounty refund, and 8/8 on-chain attack rejections directly from public Solana Devnet RPC (no wallet or API key required):
 ```bash
 pnpm verify
 ```
@@ -25,31 +25,33 @@ pnpm verify
 
 | Component | Address / Explorer Link |
 |---|---|
-| `policy_guardian` (Anchor — **Live Devnet**) | [`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`](https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet) ([deploy](https://explorer.solana.com/tx/XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC?cluster=devnet) · [upgrade](https://explorer.solana.com/tx/5ox1xTeqmVLayxqhd4BLgncAfoGRk5iPBFkL3pbGfGukYxMfBKAVQ4BC45bwu8Bqx59Sap3sAdXWuib4MyUZSs6S?cluster=devnet)) |
+| `policy_guardian` V2 (Anchor — **Live Devnet**) | [`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`](https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet) ([deploy](https://explorer.solana.com/tx/XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC?cluster=devnet) · [V2 upgrade](https://explorer.solana.com/tx/2hoFGXNi7A9SXREQr3bo9CAj8d74ZmDbAamceR349Jt5kPWmLdG6JrpENqNeWyY4tTPoeyY2AgxWSiJ6nhk2VqeM?cluster=devnet)) |
 | PREDICT Spark `pm-AMM` | [`EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`](https://explorer.solana.com/address/EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV?cluster=devnet) (Devnet live) |
 | Live Devnet FOMC Dynamic Gaussian Pool | [`4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut`](https://explorer.solana.com/address/4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut?cluster=devnet) ([create market](https://explorer.solana.com/tx/5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9?cluster=devnet) · [init pool](https://explorer.solana.com/tx/3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8?cluster=devnet)) |
 | Drift Protocol v2 | [`dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH`](https://explorer.solana.com/address/dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH?cluster=devnet) ([Devnet user init](https://explorer.solana.com/tx/3tLwEcnA8uA3rwtYLCcycvZzrUi9hkZ5FdQqVvmEoqez937H2QcUrqnhjfpiUj2wQ1aTh7XWz1C24wniScRmL5oP?cluster=devnet)) |
 | Live Devnet Atomic Bind (`drift::update_user_delegate` + `register_policy`) | [`2EkDCmxq…Z2w1fd`](https://explorer.solana.com/tx/2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd?cluster=devnet) |
 | Live Devnet 1-Tx 3-Step Gaussian Taper Ladder (`1 Tx · 4 Ix`) | [`4LK3PQ59…bvLEChU`](https://explorer.solana.com/tx/4LK3PQ59YB4FXmkJxCfXCnrmDSxewxa1EywFjWHq7wPpRnKhqhGWuPjk4vmaUhVD9ji9y9yE8qLsk7HvUbvLEChU?cluster=devnet) (`T10/T11/T12` live PDAs) |
+| Live Devnet V2 Permissionless Crank + `0.005 SOL` Bounty + Lockout + 2-Pool Copula | [Register PDA](https://explorer.solana.com/tx/4JFtMghcuTiYczqBjPHXzTtMZ5JSjc9jLxGzLS4BwpAbGicmRMiupfSwoRJ1YNCJyKnGDsgnQ9oeidhmQBSf3fV2?cluster=devnet) · [Stranger Searcher Copula Crank **PASS**](https://explorer.solana.com/tx/42vaEKg3Z28WGvjgFSNYs9b2y6uxHY24bygM3y7qpRq15tBXwEhuWPZzkqoZxZnFDperT2LYhn8wjqceeTrJV8zB?cluster=devnet) · [Bounty Refund on Revoke](https://explorer.solana.com/tx/2zBdBvTobk9DbpuAwJ5FaWo7MG2eQaVMw4GXfJBPSAy8oM8NTw2Z35QvNUrM5ffQEEddDXqJmFkQdQZWXzTzmW5U?cluster=devnet) |
 | Live Devnet Deep Pool (>70% YES) Swap + `arm_protection` **PASS** | [swap tx](https://explorer.solana.com/tx/2tKQ1A1NGCkUp2QH2SbAbc8Z3vYVdT4tdvHs5yReTcMPntYfixUXzfn1BbzVd4MnHxQn1gCrgABCUBzFYm3BywwF?cluster=devnet) · [`arm_protection` tx](https://explorer.solana.com/tx/24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh?cluster=devnet) |
 | Live Devnet 1-Click Atomic Revoke (Delegate Zeroed + Rent Returned) | [`22JieBjA…HXhqJdz`](https://explorer.solana.com/tx/22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz?cluster=devnet) |
-| Standing Live Devnet Policy PDAs (4 Live Accounts) | [`FEFURCZ2…pwNmt`](https://explorer.solana.com/address/FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt?cluster=devnet) + Ladder [`2qLrcfNF…`](https://explorer.solana.com/address/2qLrcfNFrwsgvRNGfa8P286s8uiPDQwpCp6YLjyvsYKD?cluster=devnet) / [`7TmnMqe9…`](https://explorer.solana.com/address/7TmnMqe9mgjAS52rd8jaUSRGqvTcXzSGhDCsQY8D1hAx?cluster=devnet) / [`DuhaBa3g…`](https://explorer.solana.com/address/DuhaBa3gcm7NicwiS6TJiUJBNREDQefp4HrVmUtjgRoG?cluster=devnet) |
+| Standing Live Devnet Policy PDAs (5 Live Accounts) | [`FEFURCZ2…`](https://explorer.solana.com/address/FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt?cluster=devnet) + Ladder [`2qLrcfNF…`](https://explorer.solana.com/address/2qLrcfNFrwsgvRNGfa8P286s8uiPDQwpCp6YLjyvsYKD?cluster=devnet) / [`7TmnMqe9…`](https://explorer.solana.com/address/7TmnMqe9mgjAS52rd8jaUSRGqvTcXzSGhDCsQY8D1hAx?cluster=devnet) / [`DuhaBa3g…`](https://explorer.solana.com/address/DuhaBa3gcm7NicwiS6TJiUJBNREDQefp4HrVmUtjgRoG?cluster=devnet) + V2 Copula [`7B3Qez2p…`](https://explorer.solana.com/address/7B3Qez2pYvwoeczUhb5rQb1RRRntPMGyocxKgUcWajSw?cluster=devnet) |
 | Live On-Chain Devnet Inspector + Solana Blink | `GET /api/devnet-state` · `GET/POST /api/actions/protect` (`/actions.json`) |
-| Telemetry & Market Feeds | OrbitFlare Mainnet RPC + Pyth Pull Oracle V2 + Solana DEX (Orca Whirlpool) OHLCV |
+| Telemetry & Market Feeds | OrbitFlare Mainnet RPC + Pyth Pull Oracle V2 + Solana DEX (Orca Whirlpool) OHLCV + Polymarket Cross-Venue Basis |
 
-### Live Public Devnet On-Chain Attack-Rejection Matrix (7/7 Blocked On-Chain)
+### Live Public Devnet On-Chain Attack-Rejection Matrix (8/8 Blocked On-Chain)
 
-Every guard below was tested by broadcasting a real attack transaction with `skipPreflight: true` on public Solana Devnet (`scripts/proof-devnet-attacks.ts`, `scripts/proof-devnet-phase2.ts`) and verifying the on-chain Anchor rejection log:
+Every guard below was tested by broadcasting a real attack transaction with `skipPreflight: true` on public Solana Devnet (`scripts/proof-devnet-attacks.ts`, `scripts/proof-devnet-phase2.ts`, `scripts/proof-devnet-phase3.ts`) and verifying the on-chain Anchor rejection log:
 
 | Attack Vector | On-Chain Error Code | Live Devnet Proof |
 | --- | --- | --- |
 | **1. Thin-Pool Spoof (2-Pool Same-Odds Test)** — Thin `$600` pool pushed >70% YES vs Deep `$2,500` pool passing at same odds | `InsufficientExecutableDepth` (`6028`) | [`4QwKByBS…FTXgLo`](https://explorer.solana.com/tx/4QwKByBSnvdus12Usb7hS8wkJzrfdgXY3e1gGV4fXbj8o6Rd3eBFKadgEXZUYH3mBbiZ79XFvsqdUVRUafFTXgLo?cluster=devnet) |
 | **2. Expired Pool Maturity Guard (M3)** — Attempting to arm off matured Devnet pool | `PmAmmPoolExpired` (`6024`) | [`4PwVY6RC…phdT8gg`](https://explorer.solana.com/tx/4PwVY6RC22nA8kCCoyzMekbhEAeoVSWnLPULPn5tLwQu71TtWV3CF2kb3bX2ZWaZ7cC8K2XMs1LuGgtrXphdT8gg?cluster=devnet) |
-| **3. Unauthorized Keeper Hijack** — Random signer attempts `arm_protection` | `UnauthorizedCaller` (`6010`) | [`VqSCtTG6…NakPGW`](https://explorer.solana.com/tx/VqSCtTG6ZUu2RFgQYHLTFCTxeWCJ9x3wqAUKS5ALMs6xa7cAV6QpKrJbC4rRCw5eTNSLoom6H87VF2eERNakPGW?cluster=devnet) |
+| **3. Unauthorized Keeper Hijack** — Random signer attempts `arm_protection` on private policy | `UnauthorizedCaller` (`6010`) | [`VqSCtTG6…NakPGW`](https://explorer.solana.com/tx/VqSCtTG6ZUu2RFgQYHLTFCTxeWCJ9x3wqAUKS5ALMs6xa7cAV6QpKrJbC4rRCw5eTNSLoom6H87VF2eERNakPGW?cluster=devnet) |
 | **4. Flash-Loan Premature Execution (H1)** — Calling `execute_protection` before arm slot delay elapses | `ArmDelayNotSatisfied` (`6009`) | [`3MRoovtX…YnNhfrXC`](https://explorer.solana.com/tx/3MRoovtXyBDnYgbfo5wx7AsoUtwpKHmpgyXw6F1xenvs9jPc1YofyJRbGmY5RRDQ4cQ8hXss1ptwek59YnNhfrXC?cluster=devnet) |
 | **5. User Wins Revoke Race** — Pre-signed keeper tx broadcast *after* user 1-tx revoke while blockhash still valid | `AccountNotInitialized` (`3012`) | [User Revoke](https://explorer.solana.com/tx/4MMX1yxzyzLopGx2vbGPjjeEVWDKECt8NsC5AjBpu9qXvvt23i26ehmkGQoLcXAzHzFsAXAqjYEfZ8FnPCy82BB6?cluster=devnet) · [Keeper Defeated](https://explorer.solana.com/tx/36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS?cluster=devnet) |
 | **6. Leaf-Drop Dynamic Liquidity-Decay Clock** — Arming before dynamic `L(t) = L₀√((T-t)/(T-t₀))` decays to tranche threshold | `LiquidityDecayClockNotReached` (`6029`) | [`mPAYQhcn…HUyBDs`](https://explorer.solana.com/tx/mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs?cluster=devnet) |
 | **7. Non-Disableable Depth Gate (Audit M2)** — Attempting `register_policy` with `min_executable_depth_usdg = 0` | `InvalidDepthGate` (`6002`) | [`NapYpY94…9uw4Ne`](https://explorer.solana.com/tx/NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne?cluster=devnet) |
+| **8. 2-Pool Gaussian Copula Thin-Leg Poisoning** — Pairing Deep `$2,500` pool with Thin `$600` 2nd pool | `InsufficientExecutableDepth` (`6028`) | [`HRdoaS95…HcySEg`](https://explorer.solana.com/tx/HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg?cluster=devnet) |
 
 ### Measured Solana Devnet Compute Unit (CU) Footprint
 Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`:
@@ -59,12 +61,10 @@ Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKP
 
 > **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
 
-### On-Chain Gaussian `pm-AMM` Accuracy Proof (10,000-State Property Test)
-`cargo test -p policy-guardian --lib -- --nocapture` verifies our integer-only `1e12` fixed-point $\Phi(z)$ and $V(P) = L_{\text{eff}}\phi(z)$ across **10,000 stratified states** ($z \in [-6, 6]$, $L \in [10^2, 10^7]$ USDG) against IEEE-754 `f64` reference math:
-- `max |ΔΦ| = 4.663e-6`
-- `max |Δφ| = 8.790e-6`
-- `max probability error = 1 bps (0.01%)`
-- `max relative quote depth error = 0.0484%`
+### On-Chain Gaussian `pm-AMM` & 2-Pool Copula Accuracy Proofs (20,000-State Property Tests)
+`cargo test -p policy-guardian --lib -- --nocapture` verifies our integer-only `1e12` fixed-point math against IEEE-754 `f64` reference integration:
+- **Univariate $\Phi(z)$ & $V(P) = L_{\text{eff}}\phi(z)$ (10,000 states, $z \in [-6, 6]$):** `max |ΔΦ| = 4.663e-6`, `max |Δφ| = 8.790e-6`, `max_bps_err = 1 bps`, `max_rel_depth_err = 0.0484%`
+- **Bivariate Gaussian Copula $\Phi_2(z_1, z_2; \rho)$ (10,000 states, $(z_1, z_2, \rho) \in [-3, 3]^2 \times [-0.90, +0.90]$):** `max |ΔΦ₂| = 5.923e-6`, `max_bps_err = 1 bps` (8-point Gauss-Legendre quadrature on Plackett's identity)
 
 ## Repository Layout
 

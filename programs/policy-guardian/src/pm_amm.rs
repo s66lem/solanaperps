@@ -1,8 +1,8 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    BPS_DENOMINATOR, INV_SQRT_2PI, MAX_ABS_GAUSSIAN_INPUT, PM_AMM_POOL_ACCOUNT_DISC, PM_AMM_SCALE,
-    PM_AMM_SCALE_I128,
+    BPS_DENOMINATOR, INV_2PI, INV_SQRT_2PI, MAX_ABS_GAUSSIAN_INPUT, MAX_COPULA_CORR_BPS,
+    PM_AMM_POOL_ACCOUNT_DISC, PM_AMM_SCALE, PM_AMM_SCALE_I128,
 };
 use crate::errors::PolicyGuardianError;
 
@@ -42,6 +42,8 @@ pub struct PmAmmQuoteSnapshot {
     pub effective_liquidity: u128,
     /// Dynamic liquidity ratio L_eff / L_0 in basis points (10000 for static pools)
     pub liq_ratio_bps: u16,
+    /// Raw Gaussian z-score z = (y - x) / L_eff = Phi^-1(P) (scaled by 1e12) for Copula triggers
+    pub z_score: i128,
 }
 
 /// Parse `EwanSpark/pmAMM` `Pool` account from raw bytes.
@@ -218,6 +220,7 @@ impl PmAmmPoolState {
             executable_depth_usdg: executable_depth_usdg.min(u64::MAX as u128) as u64,
             effective_liquidity: l_eff,
             liq_ratio_bps,
+            z_score: z,
         })
     }
 }
@@ -358,6 +361,81 @@ fn exp_neg(z: u128) -> Result<u128> {
     Ok(val)
 }
 
+/// On-chain 128-bit integer fixed-point Bivariate Standard Normal CDF Phi_2(z1, z2; rho)
+/// for 2-Pool PREDICT pm-AMM Gaussian Copula composite triggers.
+/// Evaluates Plackett's identity via 8-point Gauss-Legendre quadrature on [0, rho]:
+///   Phi_2(a, b; rho) = Phi(a)*Phi(b) + integral_0^rho (1 / (2*pi*sqrt(1 - r^2))) * exp(-(a^2 - 2rab + b^2)/(2(1-r^2))) dr
+/// Returns joint probability scaled by PM_AMM_SCALE (1e12).
+pub fn gaussian_bivariate_cdf(z1: i128, z2: i128, rho_bps: i16) -> Result<u128> {
+    require!(
+        rho_bps.abs() <= MAX_COPULA_CORR_BPS,
+        PolicyGuardianError::InvalidCopulaCorrelation
+    );
+
+    let p1 = gaussian_cdf(z1)?;
+    let p2 = gaussian_cdf(z2)?;
+    let indep = fp_mul(p1, p2)?;
+    if rho_bps == 0 {
+        return Ok(indep);
+    }
+
+    // Clamp extreme z inputs to [-6, 6] to prevent quadratic overflow while preserving 1e-9 accuracy
+    let cap = 6 * PM_AMM_SCALE_I128;
+    let a = z1.clamp(-cap, cap);
+    let b = z2.clamp(-cap, cap);
+    let a2 = fp_mul_signed(a, a)?;
+    let b2 = fp_mul_signed(b, b)?;
+    let ab = fp_mul_signed(a, b)?;
+
+    // 8-point Gauss-Legendre nodes t_k in (0, 1) and weights wt_k (sum = 1e12)
+    const GL_T: [u128; 8] = [
+        19_855_071_751,
+        101_666_761_293,
+        237_233_795_042,
+        408_282_678_752,
+        591_717_321_248,
+        762_766_204_958,
+        898_333_238_707,
+        980_144_928_249,
+    ];
+    const GL_W: [u128; 8] = [
+        50_614_268_145,
+        111_190_517_227,
+        156_853_322_939,
+        181_341_891_689,
+        181_341_891_689,
+        156_853_322_939,
+        111_190_517_227,
+        50_614_268_145,
+    ];
+
+    let rho_fp: i128 = (rho_bps as i128) * (PM_AMM_SCALE_I128 / (BPS_DENOMINATOR as i128));
+    let mut integral_avg: u128 = 0;
+
+    for k in 0..8 {
+        let r = fp_mul_signed(rho_fp, GL_T[k] as i128)?;
+        let r2 = fp_mul(r.unsigned_abs(), r.unsigned_abs())?;
+        let one_minus_r2 = PM_AMM_SCALE.saturating_sub(r2);
+        if one_minus_r2 == 0 {
+            continue;
+        }
+        let sqrt_omr2 = fp_sqrt(one_minus_r2)?;
+
+        let two_r_ab = fp_mul_signed(2 * r, ab)?;
+        let quad = (a2 + b2 - two_r_ab).max(0) as u128;
+        let exp_arg = fp_div(quad, 2 * one_minus_r2)?;
+        let exp_term = exp_neg(exp_arg)?;
+        let coeff = fp_div(INV_2PI, sqrt_omr2)?;
+        let density = fp_mul(coeff, exp_term)?;
+
+        integral_avg = integral_avg.saturating_add(fp_mul(GL_W[k], density)?);
+    }
+
+    let delta = fp_mul_signed(rho_fp, integral_avg as i128)?;
+    let joint_i = (indep as i128).saturating_add(delta);
+    Ok(joint_i.clamp(0, PM_AMM_SCALE_I128) as u128)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,5 +552,87 @@ mod tests {
         assert!(max_pdf_err < 1e-5, "PDF error too high: {}", max_pdf_err);
         assert!(max_prob_bps_err <= 1, "Probability bps error > 1: {}", max_prob_bps_err);
         assert!(max_depth_rel_err < 5e-4, "Relative depth error > 0.05%: {}", max_depth_rel_err);
+    }
+
+    #[test]
+    fn test_bivariate_gaussian_copula_10k_accuracy() {
+        // Property test over 10,000 states across (z1, z2, rho) in [-3, 3]^2 x [-0.90, +0.90]
+        // verifying on-chain integer fixed-point Phi_2(z1, z2; rho) against high-precision f64 reference.
+        let mut max_err: f64 = 0.0;
+        let mut max_bps_err: i32 = 0;
+        let mut state: u64 = 0x5EED_C0DE_1234_5678;
+        let next_f64 = |s: &mut u64| -> f64 {
+            *s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((*s >> 11) as f64) / ((1u64 << 53) as f64)
+        };
+
+        let ref_cdf = |x: f64| -> f64 {
+            let a = x.abs();
+            let steps = 48usize;
+            let h = a / (steps as f64);
+            let phi = |t: f64| (-0.5 * t * t).exp() / (2.0 * std::f64::consts::PI).sqrt();
+            let mut sum = phi(0.0) + phi(a);
+            for k in 1..steps {
+                let t = (k as f64) * h;
+                sum += if k % 2 == 0 { 2.0 } else { 4.0 } * phi(t);
+            }
+            let integral = sum * h / 3.0;
+            if x >= 0.0 { (0.5 + integral).min(1.0) } else { (0.5 - integral).max(0.0) }
+        };
+
+        let ref_bivariate = |a: f64, b: f64, rho: f64| -> f64 {
+            let base = ref_cdf(a) * ref_cdf(b);
+            if rho.abs() < 1e-12 {
+                return base;
+            }
+            // 64-step Simpson integration of Plackett integrand on [0, rho]
+            let steps = 64usize;
+            let h = rho / (steps as f64);
+            let f = |r: f64| {
+                let omr2 = 1.0 - r * r;
+                let quad = a * a - 2.0 * r * a * b + b * b;
+                (-quad / (2.0 * omr2)).exp() / (2.0 * std::f64::consts::PI * omr2.sqrt())
+            };
+            let mut sum = f(0.0) + f(rho);
+            for k in 1..steps {
+                let r = (k as f64) * h;
+                sum += if k % 2 == 0 { 2.0 } else { 4.0 } * f(r);
+            }
+            (base + sum * h / 3.0).clamp(0.0, 1.0)
+        };
+
+        for _ in 0..10_000 {
+            let z1 = -3.0 + 6.0 * next_f64(&mut state);
+            let z2 = -3.0 + 6.0 * next_f64(&mut state);
+            let rho_bps = ((-9000.0 + 18000.0 * next_f64(&mut state)).round() as i16).clamp(-9000, 9000);
+            let rho = (rho_bps as f64) / 10_000.0;
+
+            let z1_fp = (z1 * (PM_AMM_SCALE as f64)).round() as i128;
+            let z2_fp = (z2 * (PM_AMM_SCALE as f64)).round() as i128;
+
+            let fp = (gaussian_bivariate_cdf(z1_fp, z2_fp, rho_bps).unwrap() as f64) / (PM_AMM_SCALE as f64);
+            let rf = ref_bivariate(z1, z2, rho);
+
+            let err = (fp - rf).abs();
+            if err > max_err {
+                max_err = err;
+            }
+            let bps_err = ((fp * 10_000.0).floor() as i32 - (rf * 10_000.0).floor() as i32).abs();
+            if bps_err > max_bps_err {
+                max_bps_err = bps_err;
+            }
+        }
+
+        // Known analytic identity: Phi_2(0, 0; rho) = 0.25 + arcsin(rho)/(2*pi)
+        // At rho = 0.5 -> 0.25 + (pi/6)/(2*pi) = 1/3 ~= 0.333333
+        let p_half = (gaussian_bivariate_cdf(0, 0, 5000).unwrap() as f64) / (PM_AMM_SCALE as f64);
+        assert!((p_half - 1.0 / 3.0).abs() < 1e-5, "Analytic Phi_2(0,0;0.5) mismatch: {}", p_half);
+
+        println!(
+            "10,000-state Gaussian Copula Phi_2(z1,z2;rho) accuracy: max |dPhi2|={:.3e}, max_bps_err={}",
+            max_err, max_bps_err
+        );
+        assert!(max_err < 2e-4, "Copula error too high: {}", max_err);
+        assert!(max_bps_err <= 2, "Copula bps error too high: {}", max_bps_err);
     }
 }

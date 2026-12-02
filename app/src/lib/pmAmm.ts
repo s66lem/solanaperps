@@ -61,6 +61,96 @@ export function gaussianPoolDepth(prob: number, effectiveLiquidityUsdg: number):
 }
 
 /**
+ * Exact 8-point Gauss-Legendre Bivariate Standard Normal CDF Phi_2(z1, z2; rho)
+ * mirroring our on-chain Rust fixed-point 2-Pool Gaussian Copula evaluator.
+ */
+export function gaussianBivariateCdf(z1: number, z2: number, rho: number): number {
+  const rClamped = Math.max(-0.95, Math.min(0.95, rho));
+  const base = gaussianCdf(z1) * gaussianCdf(z2);
+  if (Math.abs(rClamped) < 1e-6) return base;
+  const a = Math.max(-6, Math.min(6, z1));
+  const b = Math.max(-6, Math.min(6, z2));
+  const glT = [
+    0.019855071751, 0.101666761293, 0.237233795042, 0.408282678752,
+    0.591717321248, 0.762766204958, 0.898333238707, 0.980144928249,
+  ];
+  const glW = [
+    0.050614268145, 0.111190517227, 0.156853322939, 0.181341891689,
+    0.181341891689, 0.156853322939, 0.111190517227, 0.050614268145,
+  ];
+  let sum = 0;
+  for (let k = 0; k < 8; k++) {
+    const r = rClamped * glT[k];
+    const omr2 = 1 - r * r;
+    const quad = Math.max(0, a * a - 2 * r * a * b + b * b);
+    const density = Math.exp(-quad / (2 * omr2)) / (2 * Math.PI * Math.sqrt(omr2));
+    sum += glW[k] * density;
+  }
+  return Math.max(0, Math.min(1, base + rClamped * sum));
+}
+
+/**
+ * Knock-In Digital Put Protection EV Pricer:
+ * Computes Expected Drawdown Avoided (when trigger fires and event resolves adverse),
+ * Expected Regret Cost (when trigger knocks in but event resolves benign -> missed rebound),
+ * and Net Sleeve EV in USD.
+ */
+export function computeProtectionEv(params: {
+  cutNotionalUsd: number;
+  currentProb: number;
+  triggerProb: number;
+  adverseMovePct: number;
+  daysToExpiry?: number;
+  slippageBps?: number;
+}): {
+  knockInProb: number;
+  expectedDrawdownSavedUsd: number;
+  expectedRegretCostUsd: number;
+  netEvUsd: number;
+  isPositiveEv: boolean;
+} {
+  const {
+    cutNotionalUsd,
+    currentProb,
+    triggerProb,
+    adverseMovePct,
+    daysToExpiry = 7,
+    slippageBps = 200,
+  } = params;
+
+  const p = Math.min(0.97, Math.max(0.03, currentProb));
+  const tau = Math.min(0.97, Math.max(0.03, triggerProb));
+  const zCur = gaussianInvCdf(p);
+  const zTrig = gaussianInvCdf(tau);
+  const volHorizon = Math.max(0.22, Math.sqrt(Math.max(0.25, daysToExpiry) / 14) * 0.85);
+
+  // Barrier knock-in probability under Gaussian log-odds diffusion
+  const knockInProb =
+    p >= tau ? 1.0 : Math.min(0.98, Math.max(p, 2 * (1 - gaussianCdf((zTrig - zCur) / volHorizon))));
+
+  // Conditional probability event resolves YES given trigger hit (approx triggerProb * 0.92 + 0.08 * p)
+  const pAdverseGivenHit = Math.min(0.95, Math.max(p, tau * 0.92 + 0.08 * p));
+  const pFalseAlarmGivenHit = 1 - pAdverseGivenHit;
+
+  // Slippage + IOC spread cost on cut (~25% of max cap on average)
+  const execCostUsd = cutNotionalUsd * ((slippageBps * 0.25) / 10_000);
+  // Adverse crash loss avoided on cut notional
+  const expectedDrawdownSavedUsd = knockInProb * pAdverseGivenHit * (cutNotionalUsd * adverseMovePct);
+  // False-alarm regret (missing a ~55% relief bounce + IOC spread cost)
+  const expectedRegretCostUsd =
+    knockInProb * (pFalseAlarmGivenHit * (cutNotionalUsd * adverseMovePct * 0.52) + execCostUsd);
+  const netEvUsd = expectedDrawdownSavedUsd - expectedRegretCostUsd;
+
+  return {
+    knockInProb,
+    expectedDrawdownSavedUsd,
+    expectedRegretCostUsd,
+    netEvUsd,
+    isPositiveEv: netEvUsd >= 0,
+  };
+}
+
+/**
  * Equal-TVL Constant-Product AMM (x*y = k) local executable depth at probability P.
  * CPMM spreads capital quadratically across P(1-P) with lower concentration at event odds
  * than Paradigm's Gaussian pm-AMM (which targets uniform LVR across price levels).

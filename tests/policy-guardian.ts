@@ -196,6 +196,11 @@ describe("policy-guardian (Audit-hardened Drift v2 delegate CPI + PREDICT pm-AMM
           maxExecPrice: new BN(0),
           minArmSlots: new BN(2),
           expiryTs: new BN(0),
+          crankBountyLamports: new BN(0),
+          cancelRestingOrders: false,
+          secondaryPmAmmPool: PublicKey.default,
+          copulaCorrBps: 0,
+          secondaryMinDepthUsdg: new BN(0),
         })
         .accounts({
           owner: owner.publicKey,
@@ -230,6 +235,11 @@ describe("policy-guardian (Audit-hardened Drift v2 delegate CPI + PREDICT pm-AMM
         maxExecPrice: new BN(0),
         minArmSlots: new BN(2),
         expiryTs: new BN(expiryTs),
+        crankBountyLamports: new BN(0),
+        cancelRestingOrders: false,
+        secondaryPmAmmPool: PublicKey.default,
+        copulaCorrBps: 0,
+        secondaryMinDepthUsdg: new BN(0),
       })
       .accounts({
         owner: owner.publicKey,
@@ -262,6 +272,11 @@ describe("policy-guardian (Audit-hardened Drift v2 delegate CPI + PREDICT pm-AMM
         maxExecPrice: new BN(0),
         minArmSlots: new BN(0),
         expiryTs: new BN(expiryTs),
+        crankBountyLamports: new BN(0),
+        cancelRestingOrders: false,
+        secondaryPmAmmPool: PublicKey.default,
+        copulaCorrBps: 0,
+        secondaryMinDepthUsdg: new BN(0),
       })
       .accounts({
         owner: owner.publicKey,
@@ -618,6 +633,11 @@ describe("policy-guardian (Audit-hardened Drift v2 delegate CPI + PREDICT pm-AMM
         maxExecPrice: new BN(0),
         minArmSlots: new BN(0),
         expiryTs: new BN(0),
+        crankBountyLamports: new BN(0),
+        cancelRestingOrders: false,
+        secondaryPmAmmPool: PublicKey.default,
+        copulaCorrBps: 0,
+        secondaryMinDepthUsdg: new BN(0),
       })
       .accounts({
         owner: owner.publicKey,

@@ -10,6 +10,8 @@ const REGISTER_POLICY_DISC = Uint8Array.from([62, 66, 167, 36, 252, 227, 38, 132
 const ARM_PROTECTION_DISC = Uint8Array.from([45, 176, 193, 47, 192, 86, 35, 24]);
 const REVOKE_POLICY_DISC = Uint8Array.from([49, 221, 179, 43, 154, 148, 35, 4]);
 const DRIFT_UPDATE_USER_DELEGATE_DISC = Uint8Array.from([139, 205, 141, 141, 113, 36, 94, 187]);
+// Verified sha256("global:cancel_orders")[0..8] for Drift v2 Re-Entry Lockout
+const DRIFT_CANCEL_ORDERS_DISC = Uint8Array.from([238, 225, 95, 158, 227, 103, 8, 194]);
 // Verified sha256("global:buy_outcome_tokens")[0..8] and sha256("global:swap")[0..8] for EwanSpark/pmAMM
 const PM_AMM_BUY_OUTCOME_DISC = Uint8Array.from([115, 202, 117, 135, 242, 211, 9, 175]);
 const PM_AMM_SWAP_DISC = Uint8Array.from([248, 198, 158, 145, 225, 117, 135, 200]);
@@ -105,11 +107,21 @@ export interface RegisterPolicyParams {
   maxExecPrice: bigint;
   minArmSlots: bigint;
   expiryTs: bigint;
+  /** Optional SOL lamport bounty escrowed in Policy PDA for permissionless cranking (default 0) */
+  crankBountyLamports?: bigint;
+  /** Re-Entry Lockout: cancel resting Drift perp orders on execution (default true) */
+  cancelRestingOrders?: boolean;
+  /** Optional 2nd PREDICT pm-AMM pool for 2-Pool Gaussian Copula (default Pubkey::default) */
+  secondaryPmAmmPool?: PublicKey;
+  /** Gaussian Copula correlation rho in bps (-9500..=+9500, default 0) */
+  copulaCorrBps?: number;
+  /** Independent Gaussian depth gate V_2(P_2) on secondary pool (default 0) */
+  secondaryMinDepthRaw?: bigint;
 }
 
 /**
  * Builds an exact Borsh-serialized `policy_guardian::register_policy` instruction
- * matching `target/idl/policy_guardian.json` (`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`).
+ * matching V2 `target/idl/policy_guardian.json` (`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`).
  */
 export function buildRegisterPolicyIx(params: RegisterPolicyParams): TransactionInstruction {
   const policyPda = derivePolicyPda(
@@ -121,8 +133,8 @@ export function buildRegisterPolicyIx(params: RegisterPolicyParams): Transaction
   const delegatePda = deriveDelegatePda(params.owner, params.driftSubAccountId);
   const driftUserPda = deriveDriftUserPda(params.owner, params.driftSubAccountId);
 
-  // 8 (disc) + 2+2+1+32+1+2+8+8+2+8+2+2+8+8+8+8 = 110 bytes
-  const data = new Uint8Array(110);
+  // 110 (base) + 8 (bounty) + 1 (cancel) + 32 (secPool) + 2 (corrBps i16) + 8 (secDepth) = 161 bytes
+  const data = new Uint8Array(161);
   data.set(REGISTER_POLICY_DISC, 0);
   let o = 8;
   o = writeU16LE(data, o, params.driftSubAccountId);
@@ -141,7 +153,14 @@ export function buildRegisterPolicyIx(params: RegisterPolicyParams): Transaction
   o = writeU64LE(data, o, params.minExecPrice);
   o = writeU64LE(data, o, params.maxExecPrice);
   o = writeU64LE(data, o, params.minArmSlots);
-  writeI64LE(data, o, params.expiryTs);
+  o = writeI64LE(data, o, params.expiryTs);
+  o = writeU64LE(data, o, params.crankBountyLamports ?? 0n);
+  data[o++] = params.cancelRestingOrders === false ? 0 : 1;
+  data.set((params.secondaryPmAmmPool ?? PublicKey.default).toBytes(), o);
+  o += 32;
+  const corrI16 = Math.max(-9500, Math.min(9500, Math.round(params.copulaCorrBps ?? 0)));
+  o = writeU16LE(data, o, corrI16 & 0xffff);
+  writeU64LE(data, o, params.secondaryMinDepthRaw ?? 0n);
 
   return new TransactionInstruction({
     programId: POLICY_GUARDIAN_PROGRAM_ID,
@@ -172,6 +191,42 @@ export function buildDriftUpdateUserDelegateIx(
   return new TransactionInstruction({
     programId: DRIFT_PROGRAM_ID,
     keys: [
+      { pubkey: userPda, isSigner: false, isWritable: true },
+      { pubkey: authority, isSigner: true, isWritable: false },
+    ],
+    data: Buffer.from(data),
+  });
+}
+
+/**
+ * Builds Drift v2 `cancel_orders(Some(Perp), Some(marketIndex), Some(direction))`
+ * for 1-click Re-Entry Lockout (cancels resting bids/asks that could refill a reduced position).
+ */
+export function buildDriftCancelPerpOrdersIx(
+  authority: PublicKey,
+  subAccountId: number,
+  perpMarketIndex: number,
+  direction: "Long" | "Short"
+): TransactionInstruction {
+  const driftState = PublicKey.findProgramAddressSync(
+    [new TextEncoder().encode("drift_state")],
+    DRIFT_PROGRAM_ID
+  )[0];
+  const userPda = deriveDriftUserPda(authority, subAccountId);
+  // 8 (disc) + 2 (Some(Perp=1)) + 3 (Some(u16)) + 2 (Some(dir)) = 15 bytes
+  const data = new Uint8Array(15);
+  data.set(DRIFT_CANCEL_ORDERS_DISC, 0);
+  data[8] = 1; // Option::Some
+  data[9] = 1; // MarketType::Perp
+  data[10] = 1; // Option::Some
+  writeU16LE(data, 11, perpMarketIndex);
+  data[13] = 1; // Option::Some
+  data[14] = direction === "Long" ? 0 : 1;
+
+  return new TransactionInstruction({
+    programId: DRIFT_PROGRAM_ID,
+    keys: [
+      { pubkey: driftState, isSigner: false, isWritable: false },
       { pubkey: userPda, isSigner: false, isWritable: true },
       { pubkey: authority, isSigner: true, isWritable: false },
     ],

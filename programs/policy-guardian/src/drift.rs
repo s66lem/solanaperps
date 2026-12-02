@@ -2,7 +2,8 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 
 use crate::constants::{
-    BPS_DENOMINATOR, DRIFT_PERP_MARKET_DISC, DRIFT_PLACE_AND_TAKE_PERP_ORDER_DISC,
+    BPS_DENOMINATOR, DRIFT_CANCEL_ORDERS_DISC, DRIFT_PERP_MARKET_DISC,
+    DRIFT_PLACE_AND_TAKE_PERP_ORDER_DISC,
 };
 use crate::errors::PolicyGuardianError;
 
@@ -267,6 +268,48 @@ pub fn build_place_and_take_reduce_only_ix(
     metas.push(AccountMeta::new(drift_user_stats, false));
     metas.push(AccountMeta::new_readonly(delegate_authority, true));
 
+    for acc in remaining_accounts {
+        metas.push(AccountMeta {
+            pubkey: *acc.key,
+            is_signer: acc.is_signer,
+            is_writable: acc.is_writable,
+        });
+    }
+
+    Ok(Instruction {
+        program_id: drift_program_id,
+        accounts: metas,
+        data,
+    })
+}
+
+/// Build Drift v2 `cancel_orders(Some(Perp), Some(market_index), Some(rebuilding_direction))`
+/// for atomic Re-Entry Lockout: cancels resting bids/asks that would refill exposure after a cut.
+pub fn build_cancel_perp_orders_ix(
+    drift_program_id: Pubkey,
+    drift_state: Pubkey,
+    drift_user: Pubkey,
+    delegate_authority: Pubkey,
+    remaining_accounts: &[AccountInfo],
+    perp_market_index: u16,
+    rebuilding_direction: DriftPositionDirection,
+) -> Result<Instruction> {
+    let mut data = Vec::with_capacity(16);
+    data.extend_from_slice(&DRIFT_CANCEL_ORDERS_DISC);
+    Some(DriftMarketType::Perp)
+        .serialize(&mut data)
+        .map_err(|_| error!(PolicyGuardianError::InvalidDriftUserAccountData))?;
+    Some(perp_market_index)
+        .serialize(&mut data)
+        .map_err(|_| error!(PolicyGuardianError::InvalidDriftUserAccountData))?;
+    Some(rebuilding_direction)
+        .serialize(&mut data)
+        .map_err(|_| error!(PolicyGuardianError::InvalidDriftUserAccountData))?;
+
+    let mut metas = Vec::with_capacity(3 + remaining_accounts.len());
+    metas.push(AccountMeta::new_readonly(drift_state, false));
+    metas.push(AccountMeta::new(drift_user, false));
+    metas.push(AccountMeta::new_readonly(delegate_authority, true));
     for acc in remaining_accounts {
         metas.push(AccountMeta {
             pubkey: *acc.key,

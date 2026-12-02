@@ -82,7 +82,7 @@ export async function POST(req: NextRequest) {
       buildDriftUpdateUserDelegateIx(owner, 0, delegatePda),
       buildRegisterPolicyIx({
         owner,
-        keeper: owner,
+        keeper: PublicKey.default, // Permissionless crank enabled
         pmAmmPool: poolPubkey,
         driftSubAccountId: 0,
         perpMarketIndex,
@@ -99,6 +99,11 @@ export async function POST(req: NextRequest) {
         maxExecPrice: 0n,
         minArmSlots: 4n,
         expiryTs: 0n,
+        crankBountyLamports: 5_000_000n,
+        cancelRestingOrders: true,
+        secondaryPmAmmPool: PublicKey.default,
+        copulaCorrBps: 0,
+        secondaryMinDepthRaw: 0n,
       })
     );
 

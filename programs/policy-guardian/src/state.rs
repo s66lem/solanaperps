@@ -65,6 +65,19 @@ pub struct ProtectionPolicy {
     pub bump: u8,
     /// PDA bump for the per-subaccount DelegateAuthority PDA
     pub delegate_bump: u8,
+    /// Optional SOL lamport bounty escrowed in the Policy PDA, paid atomically to whoever
+    /// executes the valid cut (enables zero-SPOF permissionless cranking when `keeper == Pubkey::default()`).
+    pub crank_bounty_lamports: u64,
+    /// Re-Entry Lockout: when true, atomically cancels resting Drift perp orders in the rebuilding
+    /// direction via CPI before executing the reduce-only IOC cut so resting bids cannot refill.
+    pub cancel_resting_orders: bool,
+    /// Optional secondary PREDICT pm-AMM pool for 2-Pool Gaussian Copula joint triggers
+    /// (`Pubkey::default()` = single-pool mode; non-default = evaluate joint Phi_2(z1, z2; rho)).
+    pub secondary_pm_amm_pool: Pubkey,
+    /// Gaussian Copula correlation rho in basis points (-9500..=+9500) between primary and secondary pools
+    pub copula_corr_bps: i16,
+    /// Independent Gaussian quote depth floor V_2(P_2) (raw 6-dec USDG) required on secondary pool
+    pub secondary_min_depth_usdg: u64,
 }
 
 #[event]

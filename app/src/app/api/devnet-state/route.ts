@@ -27,10 +27,17 @@ export interface DecodedOnChainPolicy {
   armedSlot: number;
   active: boolean;
   executed: boolean;
+  permissionless: boolean;
+  crankBountySol: number;
+  cancelRestingOrders: boolean;
+  isCopula: boolean;
+  copulaCorrBps: number;
 }
 
+const POLICY_DISC = Buffer.from([162, 197, 49, 149, 67, 19, 145, 78]);
+
 function decodePolicyAccount(pubkey: string, data: Buffer): DecodedOnChainPolicy | null {
-  if (data.length < 236) return null;
+  if (data.length < 236 || !data.subarray(0, 8).equals(POLICY_DISC)) return null;
   const owner = new PublicKey(data.subarray(8, 40)).toBase58();
   const keeper = new PublicKey(data.subarray(40, 72)).toBase58();
   const driftUser = new PublicKey(data.subarray(72, 104)).toBase58();
@@ -48,6 +55,13 @@ function decodePolicyAccount(pubkey: string, data: Buffer): DecodedOnChainPolicy
   const armedSlot = Number(data.readBigUInt64LE(198));
   const active = data[214] !== 0;
   const executed = data[215] !== 0;
+
+  // V2 fields appended at offsets 236..287 (backward-compatible with V1 236-byte PDAs)
+  const hasV2 = data.length >= 287;
+  const crankBountySol = hasV2 ? Number(data.readBigUInt64LE(236)) / 1e9 : 0;
+  const cancelRestingOrders = hasV2 ? data[244] !== 0 : false;
+  const secondaryPool = hasV2 ? new PublicKey(data.subarray(245, 277)).toBase58() : PublicKey.default.toBase58();
+  const copulaCorrBps = hasV2 ? data.readInt16LE(277) : 0;
 
   return {
     pubkey,
@@ -68,6 +82,11 @@ function decodePolicyAccount(pubkey: string, data: Buffer): DecodedOnChainPolicy
     armedSlot,
     active,
     executed,
+    permissionless: keeper === PublicKey.default.toBase58(),
+    crankBountySol,
+    cancelRestingOrders,
+    isCopula: secondaryPool !== PublicKey.default.toBase58(),
+    copulaCorrBps,
   };
 }
 
@@ -98,10 +117,7 @@ export async function GET(req: NextRequest) {
     const [driftInfo, rawPolicies] = await Promise.all([
       conn.getAccountInfo(driftUserPda),
       conn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID, {
-        filters: [
-          { dataSize: 236 },
-          { memcmp: { offset: 8, bytes: ownerPk.toBase58() } },
-        ],
+        filters: [{ memcmp: { offset: 8, bytes: ownerPk.toBase58() } }],
       }),
     ]);
 

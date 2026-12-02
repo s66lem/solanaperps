@@ -1,8 +1,8 @@
 use anchor_lang::prelude::*;
 
-use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, POLICY_SEED};
+use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, PM_AMM_SCALE, POLICY_SEED};
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{parse_pm_amm_pool, parse_token_account_amount};
+use crate::pm_amm::{gaussian_bivariate_cdf, parse_pm_amm_pool, parse_token_account_amount};
 use crate::state::{PolicyArmed, ProtectionPolicy, TriggerDirection};
 
 /// Two-phase anti-flash-loan arming instruction (Audit H1).
@@ -36,14 +36,17 @@ pub struct ArmProtection<'info> {
     pub pm_amm_no_reserve: UncheckedAccount<'info>,
 }
 
-pub fn handler(ctx: Context<ArmProtection>) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> Result<()> {
     let clock = Clock::get()?;
     let policy = &mut ctx.accounts.policy;
 
     require!(!policy.executed, PolicyGuardianError::PolicyAlreadyExecuted);
     require!(policy.active, PolicyGuardianError::PolicyInactive);
+    // Permissionless crank mode when `policy.keeper == Pubkey::default()`
     require!(
-        ctx.accounts.keeper.key() == policy.keeper || ctx.accounts.keeper.key() == policy.owner,
+        policy.keeper == Pubkey::default()
+            || ctx.accounts.keeper.key() == policy.keeper
+            || ctx.accounts.keeper.key() == policy.owner,
         PolicyGuardianError::UnauthorizedCaller
     );
     if policy.expiry_ts > 0 {
@@ -104,9 +107,71 @@ pub fn handler(ctx: Context<ArmProtection>) -> Result<()> {
         );
     }
 
+    // Optional 2-Pool Gaussian Copula Composite Trigger:
+    // Reads [secondary_pool, secondary_yes_reserve, secondary_no_reserve] from remaining_accounts[0..3],
+    // enforces independent Gaussian depth gate V_2(P_2), and evaluates joint Phi_2(z1, z2; rho).
+    let effective_prob_bps = if policy.secondary_pm_amm_pool != Pubkey::default() {
+        require!(
+            ctx.remaining_accounts.len() >= 3,
+            PolicyGuardianError::MissingSecondaryPoolAccounts
+        );
+        let sec_pool_acc = &ctx.remaining_accounts[0];
+        let sec_yes_acc = &ctx.remaining_accounts[1];
+        let sec_no_acc = &ctx.remaining_accounts[2];
+
+        #[cfg(not(feature = "custom-program-ids"))]
+        require_keys_eq!(
+            *sec_pool_acc.owner,
+            PM_AMM_PROGRAM_ID,
+            PolicyGuardianError::InvalidPmAmmPool
+        );
+        require_keys_eq!(
+            sec_pool_acc.key(),
+            policy.secondary_pm_amm_pool,
+            PolicyGuardianError::InvalidPmAmmPool
+        );
+
+        let sec_quote = {
+            let s_data = sec_pool_acc.try_borrow_data()?;
+            let s_pool = parse_pm_amm_pool(&s_data)?;
+            require_keys_eq!(
+                sec_yes_acc.key(),
+                s_pool.yes_reserve,
+                PolicyGuardianError::InvalidPmAmmReserve
+            );
+            require_keys_eq!(
+                sec_no_acc.key(),
+                s_pool.no_reserve,
+                PolicyGuardianError::InvalidPmAmmReserve
+            );
+            let sy_data = sec_yes_acc.try_borrow_data()?;
+            let sn_data = sec_no_acc.try_borrow_data()?;
+            s_pool.evaluate_quote(
+                parse_token_account_amount(&sy_data)?,
+                parse_token_account_amount(&sn_data)?,
+                clock.unix_timestamp,
+            )?
+        };
+
+        require!(
+            sec_quote.executable_depth_usdg >= policy.secondary_min_depth_usdg,
+            PolicyGuardianError::InsufficientExecutableDepth
+        );
+
+        let joint_fp =
+            gaussian_bivariate_cdf(pm_quote.z_score, sec_quote.z_score, policy.copula_corr_bps)?;
+        ((joint_fp
+            .checked_mul(BPS_DENOMINATOR as u128)
+            .ok_or(PolicyGuardianError::MathOverflow)?)
+            / PM_AMM_SCALE)
+            .min(BPS_DENOMINATOR as u128) as u16
+    } else {
+        pm_quote.prob_bps
+    };
+
     let threshold_crossed = match policy.trigger_direction {
-        TriggerDirection::AboveOrEqual => pm_quote.prob_bps >= policy.trigger_prob_bps,
-        TriggerDirection::BelowOrEqual => pm_quote.prob_bps <= policy.trigger_prob_bps,
+        TriggerDirection::AboveOrEqual => effective_prob_bps >= policy.trigger_prob_bps,
+        TriggerDirection::BelowOrEqual => effective_prob_bps <= policy.trigger_prob_bps,
     };
     require!(
         threshold_crossed,
@@ -119,7 +184,7 @@ pub fn handler(ctx: Context<ArmProtection>) -> Result<()> {
         policy: policy.key(),
         keeper: ctx.accounts.keeper.key(),
         armed_slot: clock.slot,
-        observed_prob_bps: pm_quote.prob_bps,
+        observed_prob_bps: effective_prob_bps,
         observed_depth_usdg: pm_quote.executable_depth_usdg,
     });
 

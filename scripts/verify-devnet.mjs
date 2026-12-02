@@ -21,16 +21,21 @@ const LADDER_PDAS = [
   "7TmnMqe9mgjAS52rd8jaUSRGqvTcXzSGhDCsQY8D1hAx",
   "DuhaBa3gcm7NicwiS6TJiUJBNREDQefp4HrVmUtjgRoG",
 ];
+const COPULA_V2_PDA = "7B3Qez2pYvwoeczUhb5rQb1RRRntPMGyocxKgUcWajSw";
 
 const PASS_TXS = [
   { name: "Program Deploy", sig: "XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC" },
-  { name: "Program Upgrade (Stale-Arm MAX_ARM_WINDOW_SLOTS Fix)", sig: "5ox1xTeqmVLayxqhd4BLgncAfoGRk5iPBFkL3pbGfGukYxMfBKAVQ4BC45bwu8Bqx59Sap3sAdXWuib4MyUZSs6S" },
+  { name: "Program Upgrade V1.1 (Stale-Arm MAX_ARM_WINDOW_SLOTS Fix)", sig: "5ox1xTeqmVLayxqhd4BLgncAfoGRk5iPBFkL3pbGfGukYxMfBKAVQ4BC45bwu8Bqx59Sap3sAdXWuib4MyUZSs6S" },
+  { name: "Program Upgrade V2 (Gaussian Copula + Permissionless Bounty + Lockout)", sig: "2hoFGXNi7A9SXREQr3bo9CAj8d74ZmDbAamceR349Jt5kPWmLdG6JrpENqNeWyY4tTPoeyY2AgxWSiJ6nhk2VqeM" },
   { name: "pm-AMM Create FOMC Market (#264)", sig: "5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9" },
   { name: "pm-AMM Init Dynamic Gaussian Pool", sig: "3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8" },
   { name: "Atomic Drift Delegate + Register Policy", sig: "2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd" },
   { name: "Deep Pool (>70% YES) arm_protection PASS", sig: "24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh" },
   { name: "1-Click Atomic Revoke PASS", sig: "22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz" },
   { name: "1-Tx 3-Step Gaussian Taper Ladder (1 Tx · 4 Ix)", sig: "4LK3PQ59YB4FXmkJxCfXCnrmDSxewxa1EywFjWHq7wPpRnKhqhGWuPjk4vmaUhVD9ji9y9yE8qLsk7HvUbvLEChU" },
+  { name: "V2 Register: Permissionless + 0.005 SOL Bounty + Lockout + 2-Pool Copula", sig: "4JFtMghcuTiYczqBjPHXzTtMZ5JSjc9jLxGzLS4BwpAbGicmRMiupfSwoRJ1YNCJyKnGDsgnQ9oeidhmQBSf3fV2" },
+  { name: "Permissionless Searcher Cranks 2-Pool Gaussian Copula PASS", sig: "42vaEKg3Z28WGvjgFSNYs9b2y6uxHY24bygM3y7qpRq15tBXwEhuWPZzkqoZxZnFDperT2LYhn8wjqceeTrJV8zB" },
+  { name: "Atomic Escrowed Crank Bounty + Rent Refund on Revoke", sig: "2zBdBvTobk9DbpuAwJ5FaWo7MG2eQaVMw4GXfJBPSAy8oM8NTw2Z35QvNUrM5ffQEEddDXqJmFkQdQZWXzTzmW5U" },
 ];
 
 const REJECT_TXS = [
@@ -41,6 +46,7 @@ const REJECT_TXS = [
   { name: "Attack 5: Pre-Signed Keeper Loses Revoke Race", sig: "36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS", expect: "AccountNotInitialized" },
   { name: "Attack 6: Leaf-Drop Dynamic Liquidity-Decay Clock", sig: "mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs", expect: "LiquidityDecayClockNotReached" },
   { name: "Attack 7: Non-Disableable Depth Gate (Audit M2)", sig: "NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne", expect: "InvalidDepthGate" },
+  { name: "Attack 8: 2-Pool Copula Thin-Leg Poisoning Blocked", sig: "HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg", expect: "InsufficientExecutableDepth" },
 ];
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -99,7 +105,7 @@ async function main() {
 
   // 1. Live Accounts Check (single batched RPC call)
   const accts = (await rpc("getMultipleAccounts", [
-    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS],
+    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS, COPULA_V2_PDA],
     { encoding: "base64" },
   ])).value;
 
@@ -152,6 +158,13 @@ async function main() {
     "Live Standing 3-Tranche Gaussian Taper Ladder PDAs (T10/T11/T12)",
     ladderAlive,
     `${LADDER_PDAS.map((p) => p.slice(0, 8)).join(" / ")} (3 x 236 bytes)`
+  );
+
+  const copulaBuf = accts[7]?.data?.[0] ? Buffer.from(accts[7].data[0], "base64") : null;
+  check(
+    "Live Standing V2 Permissionless Copula + Bounty + Lockout PDA (T40)",
+    Boolean(copulaBuf && accts[7].owner === PROGRAM_ID && copulaBuf.length === 287 && accts[7].lamports >= 5_000_000),
+    `${COPULA_V2_PDA} (${copulaBuf ? copulaBuf.length : 0} bytes, ${((accts[7]?.lamports || 0) / 1e9).toFixed(4)} SOL escrowed)`
   );
 
   console.log("\n--- Confirmed Positive Devnet Lifecycle Transactions ---");

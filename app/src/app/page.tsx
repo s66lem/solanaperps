@@ -7,12 +7,16 @@ import { PublicKey, Transaction } from "@solana/web3.js";
 import {
   computeHedgeBreakdown,
   computeLiqShield,
+  computeProtectionEv,
   computeSpoofAttackCost,
   deriveGuardianPdas,
+  gaussianBivariateCdf,
+  gaussianInvCdf,
   gaussianPoolDepth,
 } from "@/lib/pmAmm";
 import {
   buildAtomicRevokeTransaction,
+  buildDriftCancelPerpOrdersIx,
   buildDriftUpdateUserDelegateIx,
   buildMultiRevokeTransaction,
   buildPmAmmBuyOutcomeHedgeTx,
@@ -102,6 +106,11 @@ interface TelemetryData {
     totalCollateralUsdg: number;
     isDynamic: boolean;
   }[];
+  polymarketRef?: {
+    probYes: number;
+    title: string;
+    live: boolean;
+  };
 }
 
 const INITIAL_RULES: StandingRule[] = [
@@ -407,7 +416,40 @@ export default function TaperTerminalPage() {
     activePoliciesCount: number;
     delegateBound: boolean;
     driftUserPda: string;
-    policies: Array<{ pubkey: string; trancheId: number; triggerProbPct: number; maxReduceBase: number }>;
+    policies: Array<{
+      pubkey: string;
+      trancheId: number;
+      triggerProbPct: number;
+      maxReduceBase: number;
+      permissionless?: boolean;
+      crankBountySol?: number;
+      cancelRestingOrders?: boolean;
+      isCopula?: boolean;
+      copulaCorrBps?: number;
+    }>;
+  } | null>(null);
+
+  // V2 Power-User Controls: Permissionless Crank Bounty, Re-Entry Lockout, 2-Pool Gaussian Copula, Desk Command Bar (Cmd+K)
+  const [permissionlessCrank, setPermissionlessCrank] = useState<boolean>(true);
+  const [reentryLockout, setReentryLockout] = useState<boolean>(true);
+  const [copulaEnabled, setCopulaEnabled] = useState<boolean>(false);
+  const [copulaCorr, setCopulaCorr] = useState<number>(0.45);
+  const [copulaSecondProb, setCopulaSecondProb] = useState<number>(0.62);
+  const [cmdOpen, setCmdOpen] = useState<boolean>(false);
+  const [cmdInput, setCmdInput] = useState<string>("");
+  const [inspectedWallet, setInspectedWallet] = useState<{
+    owner: string;
+    delegateBound: boolean;
+    activePoliciesCount: number;
+    policies: Array<{
+      pubkey: string;
+      trancheId: number;
+      triggerProbPct: number;
+      maxReduceBase: number;
+      permissionless?: boolean;
+      crankBountySol?: number;
+      isCopula?: boolean;
+    }>;
   } | null>(null);
 
   const [liveExchangeCandles, setLiveExchangeCandles] = useState<RawExchangeCandle[]>([]);
@@ -527,6 +569,19 @@ export default function TaperTerminalPage() {
       alive = false;
     };
   }, [publicKey]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      } else if (e.key === "Escape" && cmdOpen) {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cmdOpen]);
 
   function selectRule(rule: StandingRule) {
     setSelectedRuleId(rule.id);
@@ -766,6 +821,120 @@ export default function TaperTerminalPage() {
         .reduce((sum, r) => sum + r.cutBase, 0),
     [rules, selectedRule.market]
   );
+
+  // Knock-In Digital Put EV Pricer (Expected Drawdown Avoided vs False-Alarm Regret Cost)
+  const protectionEv = useMemo(
+    () =>
+      computeProtectionEv({
+        cutNotionalUsd: ticketCutBase * activeMark,
+        currentProb: displayProb,
+        triggerProb: Math.max(0.05, Math.min(0.95, ticketTriggerPct / 100)),
+        adverseMovePct: selectedRule.adverseMovePct,
+        daysToExpiry: leafDropDays,
+        slippageBps: Math.round(ticketSlippagePct * 100),
+      }),
+    [ticketCutBase, activeMark, displayProb, ticketTriggerPct, selectedRule.adverseMovePct, leafDropDays, ticketSlippagePct]
+  );
+
+  // 2-Pool Gaussian Copula Joint Probability Phi_2(z1, z2; rho)
+  const copulaJointProb = useMemo(() => {
+    const z1 = gaussianInvCdf(displayProb);
+    const z2 = gaussianInvCdf(copulaSecondProb);
+    return gaussianBivariateCdf(z1, z2, copulaCorr);
+  }, [displayProb, copulaSecondProb, copulaCorr]);
+
+  async function runDeskCommand(raw: string) {
+    const cmd = raw.trim();
+    if (!cmd) return;
+    const parts = cmd.split(/\s+/);
+    const verb = parts[0].toLowerCase();
+
+    if (verb === "inspect" && parts[1]) {
+      try {
+        const res = await fetch(`/api/devnet-state?owner=${encodeURIComponent(parts[1])}`, { cache: "no-store" });
+        const data = await res.json();
+        if (res.ok && data?.owner) {
+          setInspectedWallet(data);
+          setNotice({
+            kind: "ok",
+            text: `Inspected ${data.owner.slice(0, 8)}… on Devnet: ${data.activePoliciesCount} active PDAs · delegate ${data.delegateBound ? "BOUND" : "unbound"}.`,
+          });
+        } else {
+          setNotice({ kind: "warn", text: data?.error || "Invalid Solana pubkey." });
+        }
+      } catch {
+        setNotice({ kind: "warn", text: "Failed to query Devnet state." });
+      }
+      return;
+    }
+
+    if (verb === "arm") {
+      const sym = (parts[1] || "SOL").toUpperCase();
+      const targetMkt = (sym.endsWith("-PERP") ? sym : `${sym}-PERP`) as MarketSymbol;
+      const match = rules.find((r) => r.market === targetMkt);
+      if (match) selectRule(match);
+      if (parts[2] && Number.isFinite(Number(parts[2]))) setTicketTriggerPct(Math.min(95, Math.max(5, Number(parts[2]))));
+      if (parts[3] && Number.isFinite(Number(parts[3]))) setTicketCutBase(Math.max(0.05, Number(parts[3])));
+      setTicketTab("protect");
+      setCmdOpen(false);
+      setNotice({ kind: "ok", text: `Staged ${targetMkt} protect ticket (${parts[2] || ticketTriggerPct}% YES, ${parts[3] || ticketCutBase} cut).` });
+      return;
+    }
+
+    if (verb === "ladder") {
+      setTicketTab("ladder");
+      setCmdOpen(false);
+      setNotice({ kind: "ok", text: "Switched to 1-Tx 3-Step Gaussian Taper Ladder." });
+      return;
+    }
+
+    if (verb === "copula") {
+      setTicketTab("protect");
+      setCopulaEnabled(true);
+      setCmdOpen(false);
+      setNotice({ kind: "ok", text: "Enabled 2-Pool Gaussian Copula composite trigger (Phi_2(z1, z2; rho))." });
+      return;
+    }
+
+    if (verb === "revoke") {
+      setCmdOpen(false);
+      await handleRevokeAll();
+      return;
+    }
+
+    if (verb === "replay") {
+      setTimeframe("Replay");
+      setCmdOpen(false);
+      return;
+    }
+
+    if (verb === "thin" || verb === "spoof") {
+      setBottomTab("stress");
+      setCmdOpen(false);
+      handleSimulateExecution(true);
+      return;
+    }
+
+    if (verb === "blink") {
+      const blinkUrl = `${window.location.origin}/api/actions/protect?market=${encodeURIComponent(
+        selectedRule.market
+      )}&trigger=${ticketTriggerPct}&cut=${ticketCutBase}&minDepth=${ticketMinDepth}`;
+      navigator.clipboard?.writeText(blinkUrl).catch(() => {});
+      setCmdOpen(false);
+      setNotice({ kind: "ok", text: `Copied Solana Blink URL: ${blinkUrl}` });
+      return;
+    }
+
+    if (verb === "btc" || verb === "eth" || verb === "sol") {
+      const targetMkt = `${verb.toUpperCase()}-PERP` as MarketSymbol;
+      const match = rules.find((r) => r.market === targetMkt);
+      if (match) selectRule(match);
+      setCmdOpen(false);
+      return;
+    }
+
+    setNotice({ kind: "warn", text: `Unknown command "${cmd}". Try: arm sol 70 4.5 · ladder · copula · inspect <pubkey> · revoke` });
+  }
   const freeBaseForMarket = Math.max(0, Number((selectedRule.baseSize - armedBaseForMarket).toFixed(2)));
   const isUpdatingSelectedArmed =
     selectedRule.status === "Armed" &&
@@ -869,7 +1038,7 @@ export default function TaperTerminalPage() {
             tx.add(
               buildRegisterPolicyIx({
                 owner: publicKey,
-                keeper: publicKey,
+                keeper: permissionlessCrank ? PublicKey.default : publicKey,
                 pmAmmPool: poolPubkey,
                 driftSubAccountId: 0,
                 perpMarketIndex: selectedRule.perpMarketIndex,
@@ -886,6 +1055,11 @@ export default function TaperTerminalPage() {
                 maxExecPrice: 0n,
                 minArmSlots: 4n,
                 expiryTs: 0n,
+                crankBountyLamports: permissionlessCrank ? 5_000_000n : 0n,
+                cancelRestingOrders: reentryLockout,
+                secondaryPmAmmPool: PublicKey.default,
+                copulaCorrBps: 0,
+                secondaryMinDepthRaw: 0n,
               })
             );
           }
@@ -950,9 +1124,12 @@ export default function TaperTerminalPage() {
         const delegatePda = deriveDelegatePda(publicKey, 0);
         const tx = new Transaction().add(
           buildDriftUpdateUserDelegateIx(publicKey, 0, delegatePda),
+          ...(reentryLockout
+            ? [buildDriftCancelPerpOrdersIx(publicKey, 0, selectedRule.perpMarketIndex, selectedRule.side)]
+            : []),
           buildRegisterPolicyIx({
             owner: publicKey,
-            keeper: publicKey,
+            keeper: permissionlessCrank ? PublicKey.default : publicKey,
             pmAmmPool: poolPubkey,
             driftSubAccountId: 0,
             perpMarketIndex: selectedRule.perpMarketIndex,
@@ -975,6 +1152,11 @@ export default function TaperTerminalPage() {
                 : 0n,
             minArmSlots: 4n,
             expiryTs: 0n,
+            crankBountyLamports: permissionlessCrank ? 5_000_000n : 0n,
+            cancelRestingOrders: reentryLockout,
+            secondaryPmAmmPool: copulaEnabled ? poolPubkey : PublicKey.default,
+            copulaCorrBps: copulaEnabled ? Math.round(copulaCorr * 10_000) : 0,
+            secondaryMinDepthRaw: copulaEnabled ? BigInt(Math.round(ticketMinDepth * 1_000_000)) : 0n,
           })
         );
         signedSig = await sendTransaction(tx, connection);
@@ -1224,6 +1406,14 @@ export default function TaperTerminalPage() {
             <span className="text-[#5E6673]">Equity</span>
             <span className="text-[#EAECEF] font-medium">{fmtUsd(accountEquity)}</span>
           </div>
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            title="Desk Command Bar (Cmd+K / Ctrl+K)"
+            className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#141821] border border-[#232936] hover:border-[#3E485C] font-mono-num text-[11px] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
+          >
+            <span>⌘K</span>
+          </button>
           <WalletMultiButton />
         </div>
       </header>
@@ -1748,7 +1938,15 @@ export default function TaperTerminalPage() {
                         rel="noreferrer"
                         className="hover:text-[#EAECEF] underline decoration-[#2B3240]"
                       >
-                        1-Tx Ladder (4 Ix) ↗
+                        1-Tx Ladder ↗
+                      </a>
+                      <a
+                        href="https://explorer.solana.com/tx/42vaEKg3Z28WGvjgFSNYs9b2y6uxHY24bygM3y7qpRq15tBXwEhuWPZzkqoZxZnFDperT2LYhn8wjqceeTrJV8zB?cluster=devnet"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:text-[#EAECEF] underline decoration-[#2B3240]"
+                      >
+                        Copula Crank ↗
                       </a>
                       {devnetState && (
                         <span className="text-[#60A5FA]">
@@ -1784,9 +1982,9 @@ export default function TaperTerminalPage() {
                     <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#1C222E] font-mono-num text-[10.5px] space-y-1.5 text-[#848E9C]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[#EAECEF] font-medium">
-                          On-Chain Devnet Attack-Rejection Matrix (7/7 Blocked On-Chain)
+                          On-Chain Devnet Attack-Rejection Matrix (8/8 Blocked On-Chain)
                         </span>
-                        <span className="text-[#0ECB81]">pnpm verify · 21/21 PASS</span>
+                        <span className="text-[#0ECB81]">pnpm verify · 27/27 PASS</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {[
@@ -1797,6 +1995,7 @@ export default function TaperTerminalPage() {
                           { label: "Revoke Race Won (3012) ↗", tx: "36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS" },
                           { label: "Leaf-Drop Decay (6029) ↗", tx: "mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs" },
                           { label: "Zero-Depth Gate (6002) ↗", tx: "NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne" },
+                          { label: "Copula Thin Leg (6028) ↗", tx: "HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg" },
                         ].map((item) => (
                           <a
                             key={item.label}
@@ -2194,6 +2393,70 @@ export default function TaperTerminalPage() {
                     />
                   </div>
                 </div>
+
+                {/* V2 Power-User Guardrails: Permissionless Crank Bounty · Re-Entry Lockout · 2-Pool Copula */}
+                <div className="grid grid-cols-3 gap-1 font-mono-num text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() => setPermissionlessCrank((v) => !v)}
+                    title="Escrow 0.005 SOL lamport bounty in Policy PDA so any searcher can crank if keeper drops"
+                    className={`h-6 rounded-[4px] border transition-colors cursor-pointer ${
+                      permissionlessCrank
+                        ? "bg-[#0ECB81]/12 border-[#0ECB81]/45 text-[#0ECB81]"
+                        : "bg-[#141821] border-[#202634] text-[#687282] hover:text-[#EAECEF]"
+                    }`}
+                  >
+                    Bounty 0.005◎
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReentryLockout((v) => !v)}
+                    title="Atomically cancel resting Drift perp bids/asks on cut so resting orders cannot refill exposure"
+                    className={`h-6 rounded-[4px] border transition-colors cursor-pointer ${
+                      reentryLockout
+                        ? "bg-[#0ECB81]/12 border-[#0ECB81]/45 text-[#0ECB81]"
+                        : "bg-[#141821] border-[#202634] text-[#687282] hover:text-[#EAECEF]"
+                    }`}
+                  >
+                    Lockout
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCopulaEnabled((v) => !v)}
+                    title="2-Pool Gaussian Copula composite trigger Phi_2(z1, z2; rho) with independent depth gates"
+                    className={`h-6 rounded-[4px] border transition-colors cursor-pointer ${
+                      copulaEnabled
+                        ? "bg-[#60A5FA]/15 border-[#60A5FA]/50 text-[#60A5FA]"
+                        : "bg-[#141821] border-[#202634] text-[#687282] hover:text-[#EAECEF]"
+                    }`}
+                  >
+                    Copula 2×
+                  </button>
+                </div>
+
+                {copulaEnabled && (
+                  <div className="p-2 rounded-[5px] bg-[#12161E] border border-[#60A5FA]/35 space-y-1.5 text-[11px] font-mono-num">
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans text-[#848E9C]">2nd Pool: CPI ≥ 3.1%</span>
+                      <span className="text-[#60A5FA]">
+                        Joint Φ₂ {(copulaJointProb * 100).toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-[10.5px] text-[#687282]">
+                      <span>ρ={copulaCorr >= 0 ? "+" : ""}{copulaCorr.toFixed(2)}</span>
+                      <input
+                        type="range"
+                        min={-0.9}
+                        max={0.9}
+                        step={0.05}
+                        value={copulaCorr}
+                        onChange={(e) => setCopulaCorr(Number(e.target.value))}
+                        className="flex-1"
+                      />
+                      <span>P₂ {Math.round(copulaSecondProb * 100)}%</span>
+                    </div>
+                  </div>
+                )}
               </>
             ) : ticketTab === "ladder" ? (
               <div className="space-y-2">
@@ -2343,12 +2606,25 @@ export default function TaperTerminalPage() {
                     </span>
                   </div>
                   {ticketTab === "protect" ? (
-                    <div className="flex justify-between">
-                      <span className="text-[#848E9C] font-sans">
-                        Est. Shock P&L (-{Math.round(selectedRule.adverseMovePct * 100)}%, {remainingBaseAfterCut} {assetTicker})
-                      </span>
-                      <span className="text-[#F6465D]">-{fmtUsd(postCutShockUsd)}</span>
-                    </div>
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-[#848E9C] font-sans">
+                          Sleeve EV (Put)
+                        </span>
+                        <span className={protectionEv.isPositiveEv ? "text-[#0ECB81]" : "text-[#F6465D]"}>
+                          {fmtUsd(protectionEv.netEvUsd, true)}{" "}
+                          <span className="text-[#687282]">
+                            (+${protectionEv.expectedDrawdownSavedUsd.toFixed(0)} / -${protectionEv.expectedRegretCostUsd.toFixed(0)})
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#848E9C] font-sans">
+                          Est. Shock P&L (-{Math.round(selectedRule.adverseMovePct * 100)}%, {remainingBaseAfterCut} {assetTicker})
+                        </span>
+                        <span className="text-[#F6465D]">-{fmtUsd(postCutShockUsd)}</span>
+                      </div>
+                    </>
                   ) : (
                     <div className="flex justify-between">
                       <span className="text-[#848E9C] font-sans">
@@ -2389,11 +2665,11 @@ export default function TaperTerminalPage() {
                 <span>pm-AMM Depth</span>
                 <span className="font-mono-num normal-case">Devnet · Min ${ticketMinDepth}</span>
               </div>
-              <div className="flex-1 min-h-0 flex flex-col gap-1 font-mono-num text-[11.5px]">
+              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 font-mono-num text-[11.5px]">
                 {depthLadder.map((row) => (
                   <div
                     key={row.prob}
-                    className={`relative flex-1 min-h-[22px] max-h-[36px] px-2 rounded-[3px] flex items-center justify-between overflow-hidden bg-[#12161E]/75 ${
+                    className={`relative flex-1 min-h-[22px] max-h-[36px] shrink-0 px-2 rounded-[3px] flex items-center justify-between overflow-hidden bg-[#12161E]/75 ${
                       row.isTrigger
                         ? "border border-[#F6465D]/60"
                         : row.isCurrent
@@ -2506,6 +2782,105 @@ export default function TaperTerminalPage() {
           </div>
         </aside>
       </main>
+
+      {/* Power-User Desk Command Bar (Cmd+K / Ctrl+K) + Live Any-Wallet Devnet PDA Inspector */}
+      {cmdOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center pt-20 px-4"
+          onClick={() => setCmdOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-[8px] bg-[#0E1117] border border-[#2B3240] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runDeskCommand(cmdInput);
+              }}
+              className="flex items-center gap-2 px-3.5 py-2.5 border-b border-[#1E232D]"
+            >
+              <span className="font-mono-num text-[11px] text-[#0ECB81]">⌘K</span>
+              <input
+                autoFocus
+                type="text"
+                value={cmdInput}
+                onChange={(e) => setCmdInput(e.target.value)}
+                placeholder="arm sol 70 4.5  ·  ladder  ·  copula  ·  inspect <pubkey>  ·  revoke"
+                className="flex-1 bg-transparent text-[13px] font-mono-num text-[#EAECEF] placeholder:text-[#5E6673] focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="px-2.5 py-1 rounded-[4px] bg-[#1A202B] text-[11px] font-mono-num text-[#0ECB81] hover:bg-[#232B3A] cursor-pointer"
+              >
+                Run
+              </button>
+            </form>
+
+            <div className="p-3 space-y-2.5 text-[11.5px] font-mono-num">
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  { label: "Arm SOL ≥70% (-4.5 SOL)", cmd: "arm sol 70 4.5" },
+                  { label: "Open 3-Step Gaussian Ladder", cmd: "ladder" },
+                  { label: "Enable 2-Pool Gaussian Copula", cmd: "copula" },
+                  { label: "Inspect Live Devnet PDAs", cmd: "inspect 93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu" },
+                  { label: "Simulate Thin-Pool Spoof (6028)", cmd: "thin" },
+                  { label: "Copy Solana Blink Action URL", cmd: "blink" },
+                ].map((q) => (
+                  <button
+                    key={q.label}
+                    type="button"
+                    onClick={() => {
+                      setCmdInput(q.cmd);
+                      runDeskCommand(q.cmd);
+                    }}
+                    className="text-left px-2.5 py-1.5 rounded-[5px] bg-[#141821] border border-[#1E2533] hover:border-[#3E485C] text-[#C6CDD8] hover:text-[#EAECEF] cursor-pointer"
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+
+              {inspectedWallet && (
+                <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#232936] space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#EAECEF]">
+                      Devnet Wallet {inspectedWallet.owner.slice(0, 6)}…{inspectedWallet.owner.slice(-4)}
+                    </span>
+                    <span className={inspectedWallet.delegateBound ? "text-[#0ECB81]" : "text-[#F6465D]"}>
+                      {inspectedWallet.activePoliciesCount} PDAs · Delegate {inspectedWallet.delegateBound ? "Bound" : "Unbound"}
+                    </span>
+                  </div>
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {inspectedWallet.policies.map((p) => (
+                      <div key={p.pubkey} className="flex items-center justify-between text-[10.5px] text-[#848E9C]">
+                        <span>
+                          T{p.trancheId} ({p.pubkey.slice(0, 6)}…) ≥{p.triggerProbPct}% · -{p.maxReduceBase} SOL
+                        </span>
+                        <span className="text-[#60A5FA]">
+                          {p.isCopula ? "Copula 2×" : "Single"}
+                          {p.permissionless ? ` · ${p.crankBountySol ?? 0}◎` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {telemetry.polymarketRef && (
+                <div className="pt-2 border-t border-[#1A1F29] flex items-center justify-between text-[10.5px] text-[#687282]">
+                  <span>Cross-Venue Basis (PREDICT vs Polymarket)</span>
+                  <span className="text-[#EAECEF]">
+                    PREDICT {(displayProb * 100).toFixed(1)}% vs Poly {(telemetry.polymarketRef.probYes * 100).toFixed(1)}% (
+                    {Math.round((displayProb - telemetry.polymarketRef.probYes) * 10000) >= 0 ? "+" : ""}
+                    {Math.round((displayProb - telemetry.polymarketRef.probYes) * 10000)} bps)
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

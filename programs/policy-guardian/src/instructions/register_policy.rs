@@ -1,8 +1,9 @@
 use anchor_lang::prelude::*;
+use anchor_lang::system_program;
 
 use crate::constants::{
-    BPS_DENOMINATOR, DELEGATE_SEED, DRIFT_PROGRAM_ID, MAX_SLIPPAGE_BPS, PM_AMM_POOL_ACCOUNT_DISC,
-    PM_AMM_PROGRAM_ID, POLICY_SEED,
+    BPS_DENOMINATOR, DELEGATE_SEED, DRIFT_PROGRAM_ID, MAX_COPULA_CORR_BPS, MAX_SLIPPAGE_BPS,
+    PM_AMM_POOL_ACCOUNT_DISC, PM_AMM_PROGRAM_ID, POLICY_SEED,
 };
 use crate::errors::PolicyGuardianError;
 use crate::pm_amm::PM_AMM_POOL_LEN;
@@ -32,6 +33,16 @@ pub struct RegisterPolicyArgs {
     /// Minimum slot delay between `arm_protection` and `execute_protection` (Audit H1: anti-flash-loan)
     pub min_arm_slots: u64,
     pub expiry_ts: i64,
+    /// Optional SOL lamport bounty escrowed in the Policy PDA for permissionless cranking
+    pub crank_bounty_lamports: u64,
+    /// Re-Entry Lockout: cancel resting Drift perp orders in the rebuilding direction on execution
+    pub cancel_resting_orders: bool,
+    /// Optional 2nd PREDICT pm-AMM pool for 2-Pool Gaussian Copula joint trigger (`Pubkey::default()` = off)
+    pub secondary_pm_amm_pool: Pubkey,
+    /// Gaussian Copula correlation rho in bps (-9500..=+9500)
+    pub copula_corr_bps: i16,
+    /// Independent Gaussian depth floor V_2(P_2) (raw 6-dec USDG) on secondary pool when Copula enabled
+    pub secondary_min_depth_usdg: u64,
 }
 
 #[derive(Accounts)]
@@ -107,6 +118,17 @@ pub fn handler(ctx: Context<RegisterPolicy>, args: RegisterPolicyArgs) -> Result
         );
     }
 
+    require!(
+        args.copula_corr_bps.abs() <= MAX_COPULA_CORR_BPS,
+        PolicyGuardianError::InvalidCopulaCorrelation
+    );
+    if args.secondary_pm_amm_pool != Pubkey::default() {
+        require!(
+            args.secondary_min_depth_usdg > 0,
+            PolicyGuardianError::InvalidDepthGate
+        );
+    }
+
     if args.expiry_ts > 0 {
         let clock = Clock::get()?;
         require!(
@@ -174,6 +196,27 @@ pub fn handler(ctx: Context<RegisterPolicy>, args: RegisterPolicyArgs) -> Result
     policy.executed_prob_bps = 0;
     policy.bump = ctx.bumps.policy;
     policy.delegate_bump = ctx.bumps.delegate_authority;
+    policy.crank_bounty_lamports = args.crank_bounty_lamports;
+    policy.cancel_resting_orders = args.cancel_resting_orders;
+    policy.secondary_pm_amm_pool = args.secondary_pm_amm_pool;
+    policy.copula_corr_bps = args.copula_corr_bps;
+    policy.secondary_min_depth_usdg = args.secondary_min_depth_usdg;
+
+    // Escrow optional SOL crank bounty into Policy PDA (refunded automatically on `revoke_policy`)
+    if args.crank_bounty_lamports > 0 {
+        system_program::transfer(
+            CpiContext::new(
+                ctx.accounts.system_program.to_account_info(),
+                system_program::Transfer {
+                    from: ctx.accounts.owner.to_account_info(),
+                    to: ctx.accounts.policy.to_account_info(),
+                },
+            ),
+            args.crank_bounty_lamports,
+        )?;
+    }
+
+    let policy = &ctx.accounts.policy;
 
     emit!(PolicyRegistered {
         policy: policy.key(),

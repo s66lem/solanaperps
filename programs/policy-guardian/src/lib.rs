@@ -25,8 +25,11 @@ pub mod policy_guardian {
     }
 
     /// Two-phase anti-flash-loan arming step: verifies live PREDICT pm-AMM odds + Gaussian depth
+    /// (and optional 2-pool Gaussian Copula Phi_2(z1, z2; rho) via remaining_accounts)
     /// and stamps `armed_slot` so single-tx reserve manipulation cannot fire `execute_protection`.
-    pub fn arm_protection(ctx: Context<ArmProtection>) -> Result<()> {
+    pub fn arm_protection<'info>(
+        ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>,
+    ) -> Result<()> {
         instructions::arm_protection::handler(ctx)
     }
 
