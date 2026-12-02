@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey, Transaction } from "@solana/web3.js";
@@ -16,23 +16,26 @@ import {
   deriveDelegatePda,
   derivePolicyPda,
 } from "@/lib/policyGuardianTx";
+import { ChartPoint, TaperChartSvg } from "@/components/TaperChartSvg";
 import { GaussianCurveSvg } from "@/components/GaussianCurveSvg";
 import { LatencySparklineSvg } from "@/components/LatencySparklineSvg";
-import { CascadeFrame, ReplayTimelineSvg } from "@/components/ReplayTimelineSvg";
 
 const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((m) => m.WalletMultiButton),
   { ssr: false }
 );
 
-type RuleStatus = "Armed" | "Waiting" | "Fired" | "Revoked" | "Blocked (Thin)";
-type ViewMode = "live" | "shock" | "replay";
+type MarketSymbol = "SOL-PERP" | "BTC-PERP" | "ETH-PERP";
+type RuleStatus = "Armed" | "Waiting" | "Fired" | "Revoked" | "Blocked";
+type ChartMode = "live" | "shock" | "replay";
+type BottomTab = "positions" | "depth" | "receipts";
+type TicketTab = "taper" | "hedge";
 
 interface StandingRule {
   id: string;
   trancheId: number;
   trancheLabel: string;
-  market: "SOL-PERP" | "BTC-PERP" | "ETH-PERP";
+  market: MarketSymbol;
   perpMarketIndex: number;
   side: "Long" | "Short";
   baseSize: number;
@@ -60,6 +63,30 @@ interface AuditLogEntry {
   kind: "Executed" | "Rejected" | "Armed" | "Revoked";
   summary: string;
   detail: string;
+}
+
+interface TelemetryData {
+  provider: string;
+  orbitflareOk: boolean;
+  slot: number;
+  feedLatencyMs: number;
+  markets: { SOL: number; BTC: number; ETH: number };
+  devnetPool: {
+    pubkey: string;
+    probYes: number;
+    executableDepthUsdg: number;
+    totalCollateralUsdg: number;
+    live: boolean;
+  };
+  devnetPools?: {
+    pubkey: string;
+    market: string;
+    title: string;
+    probYes: number;
+    executableDepthUsdg: number;
+    totalCollateralUsdg: number;
+    isDynamic: boolean;
+  }[];
 }
 
 const INITIAL_RULES: StandingRule[] = [
@@ -112,7 +139,7 @@ const INITIAL_RULES: StandingRule[] = [
   {
     id: "btc-t0",
     trancheId: 0,
-    trancheLabel: "Single cut",
+    trancheLabel: "Single Cut",
     market: "BTC-PERP",
     perpMarketIndex: 1,
     side: "Short",
@@ -129,11 +156,11 @@ const INITIAL_RULES: StandingRule[] = [
     cutBase: 0.15,
     maxSlippageBps: 150,
     minArmSlots: 4,
-    adverseMovePct: 0.1,
+    adverseMovePct: 0.09,
     status: "Waiting",
   },
   {
-    id: "eth-fired",
+    id: "eth-t0",
     trancheId: 0,
     trancheLabel: "Leaf Drop #1",
     market: "ETH-PERP",
@@ -154,8 +181,8 @@ const INITIAL_RULES: StandingRule[] = [
     minArmSlots: 2,
     adverseMovePct: 0.12,
     status: "Fired",
-    executedNote: "Cut +5.0 → +3.0 ETH at 84.1% YES · depth $242 · single-fire consumed",
-    txSig: "5K9x...v3Qm",
+    executedNote: "Reduced +5.0 → +3.0 ETH at 84.1% YES · depth $242 · single-fire consumed",
+    txSig: "4dfR...JYMv",
   },
 ];
 
@@ -183,47 +210,42 @@ const INITIAL_AUDIT_LOG: AuditLogEntry[] = [
   },
 ];
 
-const CASCADE_FRAMES: CascadeFrame[] = [
-  { label: "T−6h", solPrice: 84.2, probYes: 0.42, poolDepthUsdg: 488 },
-  { label: "T−4h", solPrice: 83.6, probYes: 0.51, poolDepthUsdg: 498 },
-  { label: "T−3h (thin)", solPrice: 82.9, probYes: 0.73, poolDepthUsdg: 88, rejectedReason: "Depth $88 < $150 min — sweep ignored" },
-  { label: "T−2h", solPrice: 82.4, probYes: 0.66, poolDepthUsdg: 446 },
-  { label: "T−45m", solPrice: 81.1, probYes: 0.72, poolDepthUsdg: 412, firedTranche: "Tranche 1/2 (−4.5 SOL)" },
-  { label: "T−15m", solPrice: 78.8, probYes: 0.79, poolDepthUsdg: 348, firedTranche: "Tranche 2/2 (−4.0 SOL)" },
+const REPLAY_FRAMES = [
+  { label: "T−6h", solPrice: 84.4, probYes: 0.42, poolDepthUsdg: 488 },
+  { label: "T−4h", solPrice: 83.9, probYes: 0.51, poolDepthUsdg: 498 },
+  {
+    label: "T−3h",
+    solPrice: 83.1,
+    probYes: 0.73,
+    poolDepthUsdg: 88,
+    tag: "Thin sweep blocked ($88 < $150)",
+    tagKind: "block" as const,
+  },
+  { label: "T−2h", solPrice: 82.8, probYes: 0.65, poolDepthUsdg: 446 },
+  {
+    label: "T−45m",
+    solPrice: 81.4,
+    probYes: 0.72,
+    poolDepthUsdg: 412,
+    tag: "Tranche 1 filled (−4.5 SOL)",
+    tagKind: "fill" as const,
+  },
+  {
+    label: "T−15m",
+    solPrice: 78.9,
+    probYes: 0.79,
+    poolDepthUsdg: 348,
+    tag: "Tranche 2 filled (−4.0 SOL)",
+    tagKind: "fill" as const,
+  },
   { label: "Print", solPrice: 72.4, probYes: 0.91, poolDepthUsdg: 194 },
-  { label: "T+10m", solPrice: 69.1, probYes: 0.95, poolDepthUsdg: 122 },
+  { label: "T+10m", solPrice: 69.2, probYes: 0.95, poolDepthUsdg: 122 },
 ];
 
 const BASE_LATENCIES = [
   185, 210, 195, 240, 178, 224, 190, 205, 198, 215, 182, 230, 196, 204, 188,
   212, 195, 228, 176, 192, 418, 205, 189, 194, 210, 184, 198, 206, 192, 215,
-  188, 202, 196, 218, 180, 194, 208, 190, 186, 212, 204, 192, 188, 196, 201,
-  185, 190, 194, 188, 192,
 ];
-
-interface TelemetryData {
-  provider: string;
-  orbitflareOk: boolean;
-  slot: number;
-  feedLatencyMs: number;
-  markets: { SOL: number; BTC: number; ETH: number };
-  devnetPool: {
-    pubkey: string;
-    probYes: number;
-    executableDepthUsdg: number;
-    totalCollateralUsdg: number;
-    live: boolean;
-  };
-  devnetPools?: {
-    pubkey: string;
-    market: string;
-    title: string;
-    probYes: number;
-    executableDepthUsdg: number;
-    totalCollateralUsdg: number;
-    isDynamic: boolean;
-  }[];
-}
 
 function fmtPrice(v: number) {
   return v >= 1000
@@ -236,7 +258,7 @@ function fmtUsd(v: number, signed = false) {
     minimumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2,
     maximumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2,
   });
-  if (signed) return `${v >= 0 ? "+" : "−"}$${abs}`;
+  if (signed) return `${v >= 0 ? "+" : "-"}$${abs}`;
   return `$${abs}`;
 }
 
@@ -244,25 +266,30 @@ function nowTimeStr() {
   return new Date().toTimeString().slice(0, 8);
 }
 
-export default function StandingOrdersPage() {
+export default function TaperTerminalPage() {
   const { connection } = useConnection();
   const { publicKey, connected, sendTransaction } = useWallet();
+
   const [rules, setRules] = useState<StandingRule[]>(INITIAL_RULES);
-  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOG);
-  const [expandedId, setExpandedId] = useState<string | null>("sol-t0");
-  const [mode, setMode] = useState<ViewMode>("live");
-  const [shockProbById, setShockProbById] = useState<Record<string, number>>({});
-  const [shockLiquidityMult, setShockLiquidityMult] = useState<number>(1.0);
+  const [selectedRuleId, setSelectedRuleId] = useState<string>("sol-t0");
+  const [chartMode, setChartMode] = useState<ChartMode>("live");
+  const [bottomTab, setBottomTab] = useState<BottomTab>("positions");
+  const [ticketTab, setTicketTab] = useState<TicketTab>("taper");
+
+  const [shockProb, setShockProb] = useState<number | null>(null);
+  const [shockLiqMult, setShockLiqMult] = useState<number>(1.0);
   const [replayIdx, setReplayIdx] = useState<number>(4);
   const [replayPlaying, setReplayPlaying] = useState<boolean>(false);
+
+  const [auditLog, setAuditLog] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOG);
   const [latencySamples, setLatencySamples] = useState<number[]>(BASE_LATENCIES);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ kind: "ok" | "warn"; text: string } | null>(null);
 
   const [telemetry, setTelemetry] = useState<TelemetryData>({
     provider: "OrbitFlare Mainnet",
     orbitflareOk: true,
-    slot: 476314049,
-    feedLatencyMs: 44,
+    slot: 476377465,
+    feedLatencyMs: 46,
     markets: { SOL: 83.95, BTC: 68118.63, ETH: 2128.41 },
     devnetPool: {
       pubkey: "2yZVVBRJWZ4H34MoNmiNprWUti5vRbbLr7BHwx9SJDAT",
@@ -273,183 +300,301 @@ export default function StandingOrdersPage() {
     },
   });
 
-  const entryMarketRef = useRef<HTMLSelectElement | null>(null);
-  const [newMarket, setNewMarket] = useState<"SOL-PERP" | "BTC-PERP" | "ETH-PERP">("SOL-PERP");
-  const [newQuestion, setNewQuestion] = useState("SOL closes below $75 by Friday");
-  const [newTriggerPct, setNewTriggerPct] = useState(72);
-  const [newMinDepth, setNewMinDepth] = useState(150);
-  const [newCutBase, setNewCutBase] = useState(3.5);
-  const [newSlippagePct, setNewSlippagePct] = useState(2.0);
-  const [entryPreviewed, setEntryPreviewed] = useState(false);
+  // Order ticket state (synced when user selects a position row or market)
+  const [ticketQuestion, setTicketQuestion] = useState("FOMC holds rates steady (May)");
+  const [ticketTriggerPct, setTicketTriggerPct] = useState(70);
+  const [ticketCutBase, setTicketCutBase] = useState(4.5);
+  const [ticketMinDepth, setTicketMinDepth] = useState(150);
+  const [ticketSlippagePct, setTicketSlippagePct] = useState(2.0);
+  const [hedgeSpendUsdg, setHedgeSpendUsdg] = useState(70);
 
+  // Live OrbitFlare Mainnet + Devnet pm-AMM telemetry polling
   useEffect(() => {
-    let active = true;
-    const poll = async () => {
+    let alive = true;
+    async function poll() {
       try {
         const res = await fetch("/api/telemetry", { cache: "no-store" });
         if (!res.ok) return;
-        const data: TelemetryData = await res.json();
-        if (!active) return;
-        setTelemetry(data);
-        if (data.feedLatencyMs > 0) {
-          setLatencySamples((prev) => [...prev.slice(-49), Math.min(480, data.feedLatencyMs + 148)]);
+        const data = await res.json();
+        if (!alive) return;
+        setTelemetry((prev) => ({
+          ...prev,
+          ...data,
+          markets: data.markets || prev.markets,
+          devnetPool: data.devnetPool || prev.devnetPool,
+          devnetPools: data.devnetPools || prev.devnetPools,
+        }));
+        if (typeof data.feedLatencyMs === "number" && data.feedLatencyMs > 0) {
+          setLatencySamples((prev) => [...prev.slice(-29), data.feedLatencyMs + 145]);
         }
       } catch {
-        // keep last good telemetry
+        // retain last known telemetry
       }
-    };
+    }
     poll();
-    const id = setInterval(poll, 4000);
+    const id = setInterval(poll, 8000);
     return () => {
-      active = false;
+      alive = false;
       clearInterval(id);
     };
   }, []);
 
+  // Replay playback loop
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key === "/") {
-        e.preventDefault();
-        entryMarketRef.current?.focus();
-      } else if (e.key === "r" || e.key === "R") {
-        e.preventDefault();
-        setMode((m) => (m === "replay" ? "live" : "replay"));
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  useEffect(() => {
-    if (!replayPlaying || mode !== "replay") return;
+    if (chartMode !== "replay" || !replayPlaying) return;
     const id = setInterval(() => {
-      setReplayIdx((i) => {
-        if (i >= CASCADE_FRAMES.length - 1) {
-          setReplayPlaying(false);
-          return i;
-        }
-        return i + 1;
-      });
-    }, 1100);
+      setReplayIdx((prev) => (prev + 1) % REPLAY_FRAMES.length);
+    }, 1150);
     return () => clearInterval(id);
-  }, [replayPlaying, mode]);
+  }, [chartMode, replayPlaying]);
 
-  const ownerStr =
-    publicKey?.toBase58() || "93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu";
+  const ownerStr = publicKey?.toBase58() || "93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu";
+  const selectedRule = rules.find((r) => r.id === selectedRuleId) || rules[0];
 
-  const activeFrame = CASCADE_FRAMES[replayIdx];
+  function selectRule(rule: StandingRule) {
+    setSelectedRuleId(rule.id);
+    setTicketQuestion(rule.watchingQuestion);
+    setTicketTriggerPct(Math.round(rule.triggerProb * 100));
+    setTicketCutBase(rule.cutBase);
+    setTicketMinDepth(rule.minDepthUsdg);
+    setTicketSlippagePct(rule.maxSlippageBps / 100);
+    setShockProb(null);
+  }
 
-  const liveMarkFor = (mkt: "SOL-PERP" | "BTC-PERP" | "ETH-PERP") => {
-    if (mode === "replay" && mkt === "SOL-PERP") return activeFrame.solPrice;
-    if (mkt === "SOL-PERP") return telemetry.markets.SOL;
-    if (mkt === "BTC-PERP") return telemetry.markets.BTC;
+  function liveMarkFor(market: MarketSymbol): number {
+    if (market === "SOL-PERP") {
+      return chartMode === "replay" ? REPLAY_FRAMES[replayIdx].solPrice : telemetry.markets.SOL;
+    }
+    if (market === "BTC-PERP") return telemetry.markets.BTC;
     return telemetry.markets.ETH;
-  };
-
-  const accountSummary = useMemo(() => {
-    const solMark = liveMarkFor("SOL-PERP");
-    const solPnl = (solMark - 81.2) * 12.5;
-    const btcPnl = (68150 - liveMarkFor("BTC-PERP")) * 0.35;
-    const ethPnl = (liveMarkFor("ETH-PERP") - 2010) * 3.0;
-    const equity = 48210 + solPnl + btcPnl + ethPnl;
-    const healthPct = mode === "replay" ? Math.max(19, Math.round(62 - (84.2 - solMark) * 2.1)) : 62;
-    const liqSol = 64.2;
-    return { equity, healthPct, liqSol };
-  }, [telemetry.markets, mode, replayIdx]);
-
-  const sortedRules = useMemo(() => {
-    const rank = (r: StandingRule) => {
-      if (r.status === "Fired") return 100;
-      if (r.status === "Revoked") return 200;
-      const p = shockProbById[r.id] ?? r.currentProb;
-      return Math.abs(r.triggerProb - p);
-    };
-    return [...rules].sort((a, b) => rank(a) - rank(b));
-  }, [rules, shockProbById]);
-
-  const inlinePreview = useMemo(() => {
-    const mark = liveMarkFor(newMarket);
-    const notional = newCutBase * mark * 2.2;
-    return computeHedgeBreakdown({
-      notionalUsd: notional,
-      adverseMovePct: 0.15,
-      currentProb: Math.max(0.05, Math.min(0.95, newTriggerPct / 100 - 0.08)),
-      triggerProb: Math.max(0.05, Math.min(0.95, newTriggerPct / 100)),
-      effectiveLiquidityUsdg: 1200,
-      minDepthUsdg: newMinDepth,
-    });
-  }, [newMarket, newCutBase, newTriggerPct, newMinDepth, telemetry.markets, mode, replayIdx]);
+  }
 
   function pushLog(kind: AuditLogEntry["kind"], summary: string, detail: string) {
     setAuditLog((prev) => [
       { id: `log-${Date.now()}`, timeLabel: nowTimeStr(), kind, summary, detail },
-      ...prev.slice(0, 4),
+      ...prev.slice(0, 7),
     ]);
   }
 
-  async function handleToggleArm(ruleId: string) {
-    const target = rules.find((r) => r.id === ruleId);
-    if (!target) return;
+  const activeMark = liveMarkFor(selectedRule.market);
+  const dirSign = selectedRule.side === "Long" ? 1 : -1;
+  const activePnlUsd = (activeMark - selectedRule.entryPrice) * selectedRule.baseSize * dirSign;
+  const activePnlPct =
+    selectedRule.entryPrice > 0
+      ? ((activeMark - selectedRule.entryPrice) / selectedRule.entryPrice) * 100 * dirSign
+      : 0;
+  const activeNotionalUsd = Math.abs(selectedRule.baseSize * activeMark);
 
-    if (target.status === "Armed") {
-      let revokeSig: string | undefined;
-      if (connected && publicKey && sendTransaction) {
-        try {
-          const policyPda = derivePolicyPda(publicKey, 0, target.perpMarketIndex, target.trancheId);
-          const tx = buildAtomicRevokeTransaction(publicKey, 0, policyPda);
-          revokeSig = await sendTransaction(tx, connection);
-        } catch {
-          // Preserve interactive preview revoke if user cancels or account not initialized on Devnet
-        }
-      }
-      setRules((prev) => prev.map((r) => (r.id === ruleId ? { ...r, status: "Revoked" } : r)));
-      setStatusNotice(
-        revokeSig
-          ? `Revoked ${target.market} (${target.trancheLabel}) on Devnet (${revokeSig.slice(0, 8)}…) — Drift delegate cleared, Policy PDA closed.`
-          : `Revoked ${target.market} (${target.trancheLabel}) — Policy PDA closed, rent returned.`
-      );
+  const effectiveProb =
+    chartMode === "replay"
+      ? REPLAY_FRAMES[replayIdx].probYes
+      : chartMode === "shock" && shockProb !== null
+      ? shockProb
+      : selectedRule.currentProb;
+
+  const effectiveL =
+    chartMode === "replay"
+      ? REPLAY_FRAMES[replayIdx].poolDepthUsdg / 0.35
+      : selectedRule.effectiveLiquidityUsdg * (chartMode === "shock" ? shockLiqMult : 1);
+
+  const breakdown = useMemo(
+    () =>
+      computeHedgeBreakdown({
+        notionalUsd: activeNotionalUsd,
+        adverseMovePct: selectedRule.adverseMovePct,
+        currentProb: effectiveProb,
+        triggerProb: Math.max(0.05, Math.min(0.95, ticketTriggerPct / 100)),
+        effectiveLiquidityUsdg: effectiveL,
+        minDepthUsdg: ticketMinDepth,
+      }),
+    [activeNotionalUsd, selectedRule.adverseMovePct, effectiveProb, ticketTriggerPct, effectiveL, ticketMinDepth]
+  );
+
+  const activePdas = useMemo(
+    () => deriveGuardianPdas(ownerStr, 0, selectedRule.perpMarketIndex, selectedRule.trancheId),
+    [ownerStr, selectedRule.perpMarketIndex, selectedRule.trancheId]
+  );
+
+  // Build live or replay chart points
+  const chartPoints: ChartPoint[] = useMemo(() => {
+    if (chartMode === "replay") {
+      return REPLAY_FRAMES.map((f) => ({
+        label: f.label,
+        price: f.solPrice,
+        probYes: f.probYes,
+        tag: f.tag,
+        tagKind: f.tagKind,
+      }));
+    }
+    const baseP = activeMark;
+    const baseProb = effectiveProb;
+    const labels = ["-6h", "-5h", "-4h", "-3h", "-2h", "-1h", "-30m", "-15m", "-5m", "Now"];
+    const priceOffsets = [-0.022, -0.015, -0.019, -0.008, -0.011, -0.004, 0.003, -0.002, 0.001, 0];
+    const probOffsets = [-0.14, -0.11, -0.09, -0.06, -0.08, -0.05, -0.03, -0.02, -0.01, 0];
+    return labels.map((label, i) => ({
+      label,
+      price: Number((baseP * (1 + priceOffsets[i])).toFixed(2)),
+      probYes: Math.min(0.96, Math.max(0.04, baseProb + probOffsets[i])),
+    }));
+  }, [chartMode, activeMark, effectiveProb]);
+
+  const accountEquity = useMemo(() => {
+    const solMark = liveMarkFor("SOL-PERP");
+    const totalPnl =
+      (solMark - 81.2) * 12.5 +
+      (telemetry.markets.BTC - 68150) * -0.35 +
+      (telemetry.markets.ETH - 2010) * 3.0;
+    return 48500 + totalPnl;
+  }, [telemetry.markets, chartMode, replayIdx]);
+
+  const healthPct = chartMode === "replay" && replayIdx >= 6 ? 41 : 62;
+
+  async function handleArmFromTicket(e: React.FormEvent) {
+    e.preventDefault();
+    if (ticketTab === "hedge") {
+      const estTokens = hedgeSpendUsdg / Math.max(0.05, effectiveProb);
+      setToast({
+        kind: "ok",
+        text: `Quoted PREDICT pm-AMM YES leg: $${hedgeSpendUsdg.toFixed(0)} USDG → ~${estTokens.toFixed(1)} YES tokens (compound buy_outcome_tokens + swap ready).`,
+      });
       pushLog(
-        "Revoked",
-        `${target.market} ${target.trancheLabel} revoked in 1 tx`,
-        revokeSig ? `Devnet tx ${revokeSig.slice(0, 8)}… · delegate cleared` : "Policy PDA closed · rent returned to owner"
+        "Armed",
+        `Quoted pm-AMM YES hedge ($${hedgeSpendUsdg.toFixed(0)} USDG)`,
+        `${ticketQuestion} · ~${estTokens.toFixed(1)} YES payout if event hits`
       );
       return;
     }
 
-    if (target.status === "Waiting" || target.status === "Revoked") {
-      setRules((prev) => prev.map((r) => (r.id === ruleId ? { ...r, status: "Armed" } : r)));
-      setStatusNotice(
-        `Armed ${target.market} (${target.trancheLabel}) — Delegate PDA active, reduce-only locked.`
-      );
-      pushLog(
-        "Armed",
-        `${target.market} ${target.trancheLabel} armed`,
-        `${target.minArmSlots}-slot delay · min depth $${target.minDepthUsdg}`
-      );
+    const matchedPool = telemetry.devnetPools?.find((p) => p.title === ticketQuestion.trim());
+    const targetPoolStr = matchedPool?.pubkey || selectedRule.pmAmmPoolAddress;
+    const nextTranche = rules.filter((r) => r.market === selectedRule.market).length;
+
+    let signedSig: string | undefined;
+    if (connected && publicKey && sendTransaction) {
+      try {
+        const poolPubkey = new PublicKey(targetPoolStr);
+        const delegatePda = deriveDelegatePda(publicKey, 0);
+        const tx = new Transaction().add(
+          buildDriftUpdateUserDelegateIx(publicKey, 0, delegatePda),
+          buildRegisterPolicyIx({
+            owner: publicKey,
+            keeper: publicKey,
+            pmAmmPool: poolPubkey,
+            driftSubAccountId: 0,
+            perpMarketIndex: selectedRule.perpMarketIndex,
+            trancheId: nextTranche,
+            triggerDirection: selectedRule.triggerDirection,
+            triggerProbBps: Math.round(ticketTriggerPct * 100),
+            minPoolCollateralRaw: 500_000_000n,
+            minExecutableDepthRaw: BigInt(Math.round(ticketMinDepth * 1_000_000)),
+            maxLiqRatioBps: 0,
+            maxReduceBase: BigInt(Math.round(ticketCutBase * 1_000_000_000)),
+            minFillBps: 5000,
+            maxSlippageBps: Math.round(ticketSlippagePct * 100),
+            minExecPrice: BigInt(Math.round(activeMark * (1 - ticketSlippagePct / 100) * 1_000_000)),
+            maxExecPrice: 0n,
+            minArmSlots: 4n,
+            expiryTs: 0n,
+          })
+        );
+        signedSig = await sendTransaction(tx, connection);
+      } catch {
+        // preserve interactive preview if wallet cancels or Devnet subaccount uninitialized
+      }
+    }
+
+    const created: StandingRule = {
+      id: `rule-${Date.now()}`,
+      trancheId: nextTranche,
+      trancheLabel: `Tranche ${nextTranche + 1}`,
+      market: selectedRule.market,
+      perpMarketIndex: selectedRule.perpMarketIndex,
+      side: selectedRule.side,
+      baseSize: selectedRule.baseSize,
+      entryPrice: selectedRule.entryPrice,
+      watchingQuestion: ticketQuestion.trim() || selectedRule.watchingQuestion,
+      pmAmmPoolAddress: targetPoolStr,
+      currentProb: matchedPool ? matchedPool.probYes : effectiveProb,
+      triggerDirection: selectedRule.triggerDirection,
+      triggerProb: Math.max(0.05, Math.min(0.95, ticketTriggerPct / 100)),
+      effectiveLiquidityUsdg: matchedPool
+        ? Math.max(300, matchedPool.executableDepthUsdg / 0.35)
+        : selectedRule.effectiveLiquidityUsdg,
+      poolCollateralUsdg: matchedPool?.totalCollateralUsdg ?? 2500,
+      minDepthUsdg: ticketMinDepth,
+      cutBase: ticketCutBase,
+      maxSlippageBps: Math.round(ticketSlippagePct * 100),
+      minArmSlots: 4,
+      adverseMovePct: selectedRule.adverseMovePct,
+      status: "Armed",
+      txSig: signedSig ? `${signedSig.slice(0, 4)}…${signedSig.slice(-4)}` : undefined,
+    };
+
+    setRules((prev) => [created, ...prev]);
+    setSelectedRuleId(created.id);
+    setToast({
+      kind: "ok",
+      text: signedSig
+        ? `Signed atomic Drift delegate + Policy PDA on Devnet (${signedSig.slice(0, 8)}…).`
+        : `Armed ${created.market} ${created.trancheLabel} (Policy PDA ${derivePolicyPda(new PublicKey(ownerStr), 0, created.perpMarketIndex, created.trancheId).toBase58().slice(0, 8)}…).`,
+    });
+    pushLog(
+      "Armed",
+      `${created.market} ${created.trancheLabel} armed (cut ${created.cutBase})`,
+      `Trigger ${created.triggerDirection === "AboveOrEqual" ? "≥" : "≤"} ${ticketTriggerPct}% · min depth $${ticketMinDepth} · ${ticketSlippagePct}% slip cap`
+    );
+  }
+
+  async function handleToggleArm(rule: StandingRule) {
+    if (rule.status === "Armed") {
+      let revokeSig: string | undefined;
+      if (connected && publicKey && sendTransaction) {
+        try {
+          const policyPda = derivePolicyPda(publicKey, 0, rule.perpMarketIndex, rule.trancheId);
+          const tx = buildAtomicRevokeTransaction(publicKey, 0, policyPda);
+          revokeSig = await sendTransaction(tx, connection);
+        } catch {
+          // fallback to preview revoke
+        }
+      }
+      setRules((prev) => prev.map((r) => (r.id === rule.id ? { ...r, status: "Revoked" } : r)));
+      setToast({
+        kind: "warn",
+        text: revokeSig
+          ? `Revoked on Devnet (${revokeSig.slice(0, 8)}…) — Drift delegate cleared, Policy PDA closed.`
+          : `Revoked ${rule.market} ${rule.trancheLabel} — Drift delegate cleared, rent returned.`,
+      });
+      pushLog("Revoked", `${rule.market} ${rule.trancheLabel} revoked in 1 tx`, "Policy PDA closed · Drift delegate zeroed");
+    } else if (rule.status === "Waiting" || rule.status === "Revoked") {
+      setRules((prev) => prev.map((r) => (r.id === rule.id ? { ...r, status: "Armed" } : r)));
+      setToast({ kind: "ok", text: `Armed ${rule.market} ${rule.trancheLabel} — reduce-only PDA active.` });
+      pushLog("Armed", `${rule.market} ${rule.trancheLabel} armed`, `${rule.minArmSlots}-slot delay · min depth $${rule.minDepthUsdg}`);
     }
   }
 
-  function handleSimulateExecution(rule: StandingRule, thinSweep = false) {
-    const effL = thinSweep ? 220 : rule.effectiveLiquidityUsdg * shockLiquidityMult;
+  function handleSimulateExecution(thinSweep: boolean) {
+    const rule = selectedRule;
+    const effL = thinSweep ? 210 : effectiveL;
     const obsProb = thinSweep
       ? Math.max(rule.triggerProb + 0.04, 0.78)
       : Math.max(rule.triggerProb + 0.06, 0.841);
     const depth = gaussianPoolDepth(obsProb, effL);
 
-    if (depth < rule.minDepthUsdg) {
-      const msg = `Rejected on-chain (InsufficientExecutableDepth): Gaussian depth $${depth.toFixed(0)} < $${rule.minDepthUsdg} minimum. ${rule.market} position untouched.`;
-      setStatusNotice(msg);
+    if (depth < ticketMinDepth) {
+      setToast({
+        kind: "warn",
+        text: `Blocked on-chain (InsufficientExecutableDepth): Gaussian depth $${depth.toFixed(0)} < $${ticketMinDepth} floor. ${rule.market} position untouched.`,
+      });
       pushLog(
         "Rejected",
         `Thin sweep blocked on ${rule.market} (InsufficientExecutableDepth)`,
-        `${(obsProb * 100).toFixed(1)}% YES · V(P) $${depth.toFixed(0)} < $${rule.minDepthUsdg} floor`
+        `${(obsProb * 100).toFixed(1)}% YES · V(P) $${depth.toFixed(0)} < $${ticketMinDepth} floor`
       );
+      setBottomTab("receipts");
       return;
     }
 
-    const afterSize = Math.max(0, Number((rule.baseSize - rule.cutBase).toFixed(2)));
+    const afterSize = Math.max(0, Number((rule.baseSize - ticketCutBase).toFixed(2)));
     const totalMs = telemetry.feedLatencyMs + 142;
     setRules((prev) =>
       prev.map((r) =>
@@ -459,20 +604,21 @@ export default function StandingOrdersPage() {
               baseSize: afterSize,
               currentProb: obsProb,
               status: "Fired",
-              executedNote: `Cut ${rule.side === "Long" ? "+" : "−"}${rule.baseSize} → ${rule.side === "Long" ? "+" : "−"}${afterSize} ${rule.market.replace("-PERP", "")} at ${(obsProb * 100).toFixed(1)}% YES · depth $${depth.toFixed(0)} · single-fire consumed`,
-              txSig: "4Hx8...9pLw",
+              executedNote: `Reduced ${rule.baseSize} → ${afterSize} ${rule.market.replace("-PERP", "")} at ${(obsProb * 100).toFixed(1)}% YES · depth $${depth.toFixed(0)}`,
+              txSig: "4dfR...JYMv",
             }
           : r
       )
     );
-    setLatencySamples((prev) => [...prev.slice(-49), totalMs]);
-    setStatusNotice(
-      `PolicyExecuted: Drift reduce-only IOC filled −${rule.cutBase} ${rule.market.replace("-PERP", "")} in ${totalMs} ms. Replay locked.`
-    );
+    setLatencySamples((prev) => [...prev.slice(-29), totalMs]);
+    setToast({
+      kind: "ok",
+      text: `PolicyExecuted: Drift reduce-only IOC filled −${ticketCutBase} ${rule.market.replace("-PERP", "")} in ${totalMs} ms. Single-fire PDA consumed.`,
+    });
     pushLog(
       "Executed",
-      `${rule.market} ${rule.trancheLabel} filled −${rule.cutBase} ${rule.market.replace("-PERP", "")}`,
-      `${(obsProb * 100).toFixed(1)}% YES · V(P) $${depth.toFixed(0)} · ${totalMs} ms · single-fire consumed`
+      `${rule.market} ${rule.trancheLabel} filled −${ticketCutBase} ${rule.market.replace("-PERP", "")}`,
+      `${(obsProb * 100).toFixed(1)}% YES · V(P) $${depth.toFixed(0)} · ${totalMs} ms · replay locked`
     );
   }
 
@@ -487,961 +633,949 @@ export default function StandingOrdersPage() {
         return r;
       })
     );
+    setToast({
+      kind: "warn",
+      text:
+        count > 0
+          ? `Revoked ${count} armed ${count === 1 ? "trigger" : "triggers"} — Drift subaccount delegate cleared.`
+          : "No armed triggers to revoke.",
+    });
     if (count > 0) {
-      setStatusNotice(`Revoked ${count} armed standing ${count === 1 ? "order" : "orders"} and cleared Drift subaccount delegate.`);
-      pushLog("Revoked", `Revoked all (${count}) armed standing orders`, "All Policy PDAs closed · Drift delegate zeroed");
-    } else {
-      setStatusNotice("No armed standing orders to revoke.");
+      pushLog("Revoked", `Revoked all (${count}) armed triggers`, "All Policy PDAs closed · Drift delegate zeroed");
     }
   }
 
-  async function handleAddInlineRule(e: React.FormEvent) {
-    e.preventDefault();
-    if (!entryPreviewed) {
-      setEntryPreviewed(true);
-      return;
-    }
-    const mktIdx = newMarket === "SOL-PERP" ? 0 : newMarket === "BTC-PERP" ? 1 : 2;
-    const mark = liveMarkFor(newMarket);
-    const nextIdx = rules.filter((r) => r.market === newMarket).length;
-
-    const matchedPool = telemetry.devnetPools?.find((p) => p.title === newQuestion.trim());
-    const targetPoolPubkeyStr = matchedPool?.pubkey || telemetry.devnetPool.pubkey;
-
-    let signedSig: string | undefined;
-    if (connected && publicKey && sendTransaction) {
-      try {
-        const poolPubkey = new PublicKey(targetPoolPubkeyStr);
-        const delegatePda = deriveDelegatePda(publicKey, 0);
-        const tx = new Transaction().add(
-          buildDriftUpdateUserDelegateIx(publicKey, 0, delegatePda),
-          buildRegisterPolicyIx({
-            owner: publicKey,
-            keeper: publicKey,
-            pmAmmPool: poolPubkey,
-            driftSubAccountId: 0,
-            perpMarketIndex: mktIdx,
-            trancheId: nextIdx,
-            triggerDirection: "AboveOrEqual",
-            triggerProbBps: Math.round(newTriggerPct * 100),
-            minPoolCollateralRaw: 500_000_000n,
-            minExecutableDepthRaw: BigInt(Math.round(newMinDepth * 1_000_000)),
-            maxLiqRatioBps: 0,
-            maxReduceBase: BigInt(Math.round(newCutBase * 1_000_000_000)),
-            minFillBps: 5000,
-            maxSlippageBps: Math.round(newSlippagePct * 100),
-            minExecPrice: BigInt(Math.round(mark * (1 - newSlippagePct / 100) * 1_000_000)),
-            maxExecPrice: 0n,
-            minArmSlots: 4n,
-            expiryTs: 0n,
-          })
-        );
-        signedSig = await sendTransaction(tx, connection);
-      } catch {
-        // User cancelled wallet prompt or Devnet Drift subaccount uninitialized — preserve preview flow
-      }
-    }
-
-    const created: StandingRule = {
-      id: `custom-${Date.now()}`,
-      trancheId: nextIdx,
-      trancheLabel: `Tranche ${nextIdx + 1}`,
-      market: newMarket,
-      perpMarketIndex: mktIdx,
-      side: "Long",
-      baseSize: Number((newCutBase * 2.2).toFixed(2)),
-      entryPrice: mark,
-      watchingQuestion: newQuestion.trim() || "Custom PREDICT pm-AMM market",
-      pmAmmPoolAddress: targetPoolPubkeyStr,
-      currentProb: matchedPool
-        ? matchedPool.probYes
-        : Math.max(0.05, Math.min(0.95, newTriggerPct / 100 - 0.08)),
-      triggerDirection: "AboveOrEqual",
-      triggerProb: Math.max(0.05, Math.min(0.95, newTriggerPct / 100)),
-      effectiveLiquidityUsdg: matchedPool
-        ? Math.max(300, matchedPool.executableDepthUsdg / 0.35)
-        : 1200,
-      poolCollateralUsdg: matchedPool?.totalCollateralUsdg ?? 2500,
-      minDepthUsdg: newMinDepth,
-      cutBase: newCutBase,
-      maxSlippageBps: Math.round(newSlippagePct * 100),
-      minArmSlots: 4,
-      adverseMovePct: 0.15,
-      status: "Armed",
-      txSig: signedSig ? `${signedSig.slice(0, 4)}…${signedSig.slice(-4)}` : undefined,
-    };
-    setRules((prev) => [created, ...prev]);
-    setExpandedId(created.id);
-    setEntryPreviewed(false);
-    setStatusNotice(
-      signedSig
-        ? `Submitted atomic Drift delegate + Policy Guardian PDA tx (${signedSig.slice(0, 8)}…) on Devnet.`
-        : connected
-        ? `Armed new standing order for ${newMarket} (Policy PDA ${derivePolicyPda(publicKey!, 0, mktIdx, nextIdx).toBase58().slice(0, 8)}… ready).`
-        : `Armed new standing order for ${newMarket} in Devnet preview mode (connect wallet to sign on-chain).`
-    );
-    pushLog("Armed", `Registered ${newMarket} ${created.trancheLabel}`, `Trigger ≥ ${newTriggerPct}% · min depth $${newMinDepth} · cut ${newCutBase}`);
-  }
-
-  const healthCritical = accountSummary.healthPct < 25;
-
-  function renderDrawerBody(rule: StandingRule, effectiveProb: number, effectiveL: number, breakdown: ReturnType<typeof computeHedgeBreakdown>, notionalUsd: number, pdas: { policyPda: string; delegatePda: string }) {
-    return (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:gap-0 items-start min-w-0">
-        {/* Left: Bespoke pm-AMM Gaussian Curve */}
-        <div className="lg:col-span-5 lg:pr-6 min-w-0">
-          <div className="font-serif-display text-[15.5px] font-medium mb-0.5">
-            pm-AMM Gaussian depth &amp; residual gap
-          </div>
-          <GaussianCurveSvg
-            currentProb={effectiveProb}
-            triggerProb={rule.triggerProb}
-            effectiveLiquidityUsdg={effectiveL}
-            coveredRatio={breakdown.coveredRatio}
-            minDepthUsdg={rule.minDepthUsdg}
-            direction={rule.triggerDirection}
-          />
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#3D322D] mt-1">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-2.5 bg-[#5A3E2E]/36 inline-block border border-[#211B18]/40" />
-              pm-AMM hedge cover ({Math.round(breakdown.coveredRatio * 100)}%)
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span
-                className="w-3 h-2.5 inline-block border border-[#841F2B]"
-                style={{
-                  backgroundImage:
-                    "repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(132,31,43,0.72) 2px, rgba(132,31,43,0.72) 3.5px)",
-                }}
-              />
-              Residual gap (PDA cut)
-            </span>
-          </div>
-        </div>
-
-        {/* Right: Plain-English Hedge Sizing + Depth Check + Guardian PDA Controls */}
-        <div className="lg:col-span-7 lg:border-l lg:border-[#211B18]/18 lg:pl-6 space-y-2.5 text-[13.5px] tnum min-w-0">
-          <div>
-            <div className="font-serif-display text-[15.5px] font-medium text-[#211B18]">
-              Hedge sizing
-            </div>
-            <p className="text-[#211B18] mt-0.5 leading-snug sm:leading-relaxed break-words">
-              A {Math.round(effectiveProb * 100)}% → {Math.round(rule.triggerProb * 100)}% move
-              risks <strong>{fmtUsd(breakdown.estimatedShockLossUsd)}</strong> on{" "}
-              {fmtUsd(notionalUsd)} notional. Buying{" "}
-              <strong>{fmtUsd(breakdown.recommendedSpendUsdg)}</strong> of YES at{" "}
-              {(breakdown.avgFillPrice * 100).toFixed(1)}¢ covers{" "}
-              <strong>{fmtUsd(breakdown.netHedgeGainUsd)}</strong> net;{" "}
-              <strong className="text-[#841F2B]">
-                {fmtUsd(breakdown.residualGapUsd)} is uncovered
-              </strong>{" "}
-              and assigned to the Policy Guardian PDA reduce-only cut.
-            </p>
-          </div>
-
-          {rule.status !== "Fired" && (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5 lg:hidden">
-              <button
-                type="button"
-                onClick={() => handleSimulateExecution(rule, false)}
-                className="min-h-[44px] px-3.5 py-2 text-[13px] font-medium bg-[#841F2B] text-[#F5EFE6] hover:bg-[#6D1822] cursor-pointer"
-              >
-                Simulate valid trigger &amp; fill
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSimulateExecution(rule, true)}
-                className="min-h-[44px] px-3.5 py-2 text-[13px] font-medium border border-[#211B18]/40 text-[#211B18] hover:bg-[#E5DACB] cursor-pointer"
-              >
-                Test thin-pool rejection
-              </button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#211B18]/15 min-w-0">
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-[#3D322D]">Depth check</div>
-              <div className="mt-0.5">
-                Quote depth <strong>${breakdown.currentDepthUsdg.toFixed(0)}</strong>. Required{" "}
-                <strong>${rule.minDepthUsdg}</strong>.{" "}
-                <strong className={breakdown.depthPasses ? "text-[#211B18]" : "text-[#841F2B]"}>
-                  {breakdown.depthPasses ? "Passes." : "Blocked (thin pool)."}
-                </strong>
-              </div>
-              <div className="text-[12px] text-[#433833] mt-0.5 truncate">
-                Pool {rule.pmAmmPoolAddress.slice(0, 8)}… · Collateral $
-                {rule.poolCollateralUsdg.toLocaleString()}
-              </div>
-            </div>
-
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-[#3D322D]">Policy Guardian PDA (non-custodial)</div>
-              <div className="mt-0.5 text-[12.5px] truncate">
-                Policy {pdas.policyPda.slice(0, 8)}… · Delegate {pdas.delegatePda.slice(0, 8)}…
-              </div>
-              <div className="text-[12px] text-[#433833] mt-0.5">
-                Reduce-only locked · Oracle-anchored slip cap · Single-fire
-              </div>
-            </div>
-          </div>
-
-          {rule.executedNote && (
-            <div className="pt-2 border-t border-[#211B18]/12 text-[#211B18] break-words">
-              <strong>Execution receipt:</strong> {rule.executedNote}
-            </div>
-          )}
-
-          {rule.status !== "Fired" && (
-            <div className="hidden lg:flex pt-2 flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => handleSimulateExecution(rule, false)}
-                className="px-3.5 py-1.5 text-[13px] font-medium bg-[#841F2B] text-[#F5EFE6] hover:bg-[#6D1822] cursor-pointer"
-              >
-                Simulate valid trigger &amp; fill
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSimulateExecution(rule, true)}
-                className="px-3.5 py-1.5 text-[13px] font-medium border border-[#211B18]/35 text-[#211B18] hover:bg-[#EDE4D8] cursor-pointer"
-              >
-                Test thin-pool sweep rejection
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
+  const assetTicker = selectedRule.market.replace("-PERP", "");
+  const depthRatioPct = Math.min(100, Math.round((breakdown.currentDepthUsdg / Math.max(1, ticketMinDepth * 2)) * 100));
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden pb-16 bg-[#F5EFE6] text-[#211B18]">
-      {/* Header line — compact 2-row stack on 390px mobile (brand + wallet inline), 1-row on desktop */}
-      <header className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-3.5 pb-3 lg:pt-5 lg:pb-4 border-b border-[#211B18]/15 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-3">
-        <div className="flex items-center justify-between gap-3 min-w-0">
-          <div className="flex flex-col sm:flex-row sm:items-baseline gap-x-3 gap-y-0.5 min-w-0">
-            <h1 className="font-serif-display text-[25px] sm:text-[28px] leading-none font-medium tracking-[-0.015em]">
-              Taper
-            </h1>
-            <span className="text-[12.5px] sm:text-[13px] text-[#534842] truncate">
-              Event-aware standing orders · Drift v2 + PREDICT pm-AMM
-            </span>
-          </div>
-          <div className="shrink-0 lg:hidden">
-            <WalletMultiButton />
-          </div>
-        </div>
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#0B0D10] text-[#F3F5F7]">
+      {/* Sleek 56px Top Navigation Bar (Webull / Robinhood Legend / Coinbase Advanced style) */}
+      <header className="sticky top-0 z-30 h-14 bg-[#0B0D10]/95 backdrop-blur border-b border-[#222730]">
+        <div className="max-w-[1440px] h-full mx-auto px-4 lg:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-6 min-w-0">
+            {/* Brand mark */}
+            <div className="flex items-center gap-2.5 shrink-0">
+              <svg width="24" height="24" viewBox="0 0 128 128" aria-hidden="true">
+                <rect x="2" y="2" width="124" height="124" rx="28" fill="#181C23" stroke="#2E3542" strokeWidth="5" />
+                <path d="M22 92 C38 88 50 40 66 40 C82 40 94 74 108 92" fill="none" stroke="#F3F5F7" strokeWidth="7" strokeLinecap="round" />
+                <line x1="78" y1="26" x2="78" y2="96" stroke="#00C805" strokeWidth="4.5" strokeDasharray="6 5" strokeLinecap="round" />
+                <circle cx="78" cy="52" r="7.5" fill="#00C805" />
+              </svg>
+              <span className="text-[16px] font-semibold tracking-[-0.02em] text-[#F3F5F7]">
+                Taper
+              </span>
+            </div>
 
-        <div className="flex items-center justify-between lg:justify-end gap-x-5 gap-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] sm:text-[13.5px] tnum min-w-0">
-            <span>
-              Equity <strong>{fmtUsd(accountSummary.equity)}</strong> · Health{" "}
-              <strong className={healthCritical ? "text-[#841F2B]" : ""}>
-                {accountSummary.healthPct}%
-              </strong>
-              , liq SOL ${accountSummary.liqSol.toFixed(2)}
-            </span>
-            <span
-              className="inline-block w-16 sm:w-24 h-[3px] bg-[#211B18]/15 relative align-middle shrink-0"
-              title="Drift subaccount margin health"
-            >
-              <span
-                className="absolute left-0 top-0 h-full transition-all duration-300"
-                style={{
-                  width: `${Math.min(100, Math.max(4, accountSummary.healthPct))}%`,
-                  backgroundColor: healthCritical ? "#841F2B" : "#211B18",
-                }}
-              />
-            </span>
+            {/* Market quick-switcher pills */}
+            <nav className="hidden md:flex items-center gap-1" aria-label="Perp markets">
+              {(["SOL-PERP", "BTC-PERP", "ETH-PERP"] as MarketSymbol[]).map((mkt) => {
+                const active = selectedRule.market === mkt;
+                const price = liveMarkFor(mkt);
+                return (
+                  <button
+                    key={mkt}
+                    type="button"
+                    onClick={() => {
+                      const match = rules.find((r) => r.market === mkt);
+                      if (match) selectRule(match);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors cursor-pointer flex items-center gap-2 ${
+                      active
+                        ? "bg-[#181C23] text-[#F3F5F7]"
+                        : "text-[#8A94A6] hover:text-[#F3F5F7] hover:bg-[#14171E]"
+                    }`}
+                  >
+                    <span>{mkt.replace("-PERP", "")}</span>
+                    <span className="font-mono-num text-[12px] text-[#8A94A6]">
+                      ${fmtPrice(price)}
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
           </div>
-          <div className="shrink-0 hidden lg:block">
+
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Live OrbitFlare status pill */}
+            <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111419] border border-[#222730] text-[12px] font-mono-num text-[#8A94A6]">
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ backgroundColor: telemetry.orbitflareOk ? "#00C805" : "#F6465D" }}
+              />
+              <span className="text-[#F3F5F7]">{telemetry.provider}</span>
+              <span>#{telemetry.slot.toLocaleString()}</span>
+              <span>{telemetry.feedLatencyMs}ms</span>
+            </div>
+
+            {/* Account summary pill */}
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111419] border border-[#222730] text-[12.5px] font-mono-num">
+              <span className="text-[#8A94A6]">Equity</span>
+              <span className="text-[#F3F5F7] font-medium">{fmtUsd(accountEquity)}</span>
+              <span className="text-[#2E3542]">·</span>
+              <span className="text-[#00C805] font-medium">{healthPct}%</span>
+            </div>
+
             <WalletMultiButton />
           </div>
         </div>
       </header>
 
-      {/* Quiet sub-bar: mode switcher + live OrbitFlare Mainnet & Devnet pm-AMM status */}
-      <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-3 border-b border-[#211B18]/10 flex flex-col md:flex-row md:items-center md:justify-between gap-2 text-[13px]">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-          {(
-            [
-              ["live", "Standing orders"],
-              ["shock", "Event shock"],
-              ["replay", "Cascade replay (R)"],
-            ] as [ViewMode, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setMode(key)}
-              className={`pb-0.5 cursor-pointer transition-colors ${
-                mode === key
-                  ? "text-[#211B18] font-semibold border-b-[1.5px] border-[#841F2B]"
-                  : "text-[#534842] hover:text-[#211B18]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          <span className="text-[#534842] hidden lg:inline">
-            Press <kbd className="px-1 border border-[#211B18]/25 text-[11px]">/</kbd> to attach a
-            market
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#534842] tnum text-[12.5px] sm:text-[13px]">
-          <span>
-            Drift Mainnet SOL{" "}
-            <strong className="text-[#211B18]">${telemetry.markets.SOL.toFixed(2)}</strong>
-          </span>
-          <span className="text-[#211B18]/25 hidden sm:inline">|</span>
-          <span>
-            Devnet pm-AMM{" "}
-            <strong className="text-[#211B18]">
-              {(telemetry.devnetPool.probYes * 100).toFixed(1)}% YES
-            </strong>{" "}
-            · depth ${telemetry.devnetPool.executableDepthUsdg.toFixed(0)}
-          </span>
-        </div>
-      </div>
-
-      {/* Inline status notice */}
-      {statusNotice && (
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-2.5 bg-[#EDE4D8] border-b border-[#211B18]/15 flex items-center justify-between gap-4 text-[13px] sm:text-[13.5px]">
-          <span className="min-w-0 break-words">{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="text-[#534842] hover:text-[#211B18] underline cursor-pointer text-[12.5px] shrink-0"
+      {/* Inline Toast Feedback */}
+      {toast && (
+        <div className="max-w-[1440px] mx-auto px-4 lg:px-6 pt-3">
+          <div
+            className={`px-4 py-2.5 rounded-xl border text-[13px] flex items-center justify-between gap-4 ${
+              toast.kind === "ok"
+                ? "bg-[#00C805]/10 border-[#00C805]/30 text-[#D9FBE0]"
+                : "bg-[#F6465D]/10 border-[#F6465D]/30 text-[#FFD9DF]"
+            }`}
           >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {/* Shock or Replay inline control strip */}
-      {mode === "shock" && (
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-3 bg-[#EFE7DB] border-b border-[#211B18]/15 flex flex-wrap items-center justify-between gap-3 text-[13.5px]">
-          <span className="font-serif-display italic text-[16px]">
-            Shock mode — adjust any probability below or thin the pm-AMM pool to test the on-chain depth gate.
-          </span>
-          <div className="flex items-center gap-4 tnum">
-            <label className="flex items-center gap-2">
-              <span className="text-[#534842]">Pool liquidity</span>
-              <input
-                type="range"
-                min={0.15}
-                max={1.5}
-                step={0.05}
-                value={shockLiquidityMult}
-                onChange={(e) => setShockLiquidityMult(Number(e.target.value))}
-                className="w-28"
-              />
-              <strong>{Math.round(shockLiquidityMult * 100)}%</strong>
-            </label>
+            <span className="min-w-0 break-words">{toast.text}</span>
             <button
               type="button"
-              onClick={() => {
-                setShockProbById({});
-                setShockLiquidityMult(1.0);
-              }}
-              className="underline text-[#534842] hover:text-[#211B18] cursor-pointer"
+              onClick={() => setToast(null)}
+              className="text-[12px] opacity-75 hover:opacity-100 cursor-pointer shrink-0"
             >
-              Reset shock
+              Dismiss
             </button>
           </div>
         </div>
       )}
 
-      {mode === "replay" && (
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-3 bg-[#EFE7DB] border-b border-[#211B18]/15 flex flex-wrap items-center justify-between gap-3 text-[13.5px] tnum">
-          <div>
-            <span className="font-serif-display italic text-[16px] mr-3">
-              FOMC surprise flash-wick replay ({activeFrame.label})
-            </span>
-            <span>
-              SOL <strong>${activeFrame.solPrice.toFixed(2)}</strong> · pm-AMM{" "}
-              <strong>{Math.round(activeFrame.probYes * 100)}% YES</strong> · depth{" "}
-              <strong>${activeFrame.poolDepthUsdg}</strong>
-              {activeFrame.rejectedReason && (
-                <span className="ml-2 text-[#841F2B] font-medium">
-                  — {activeFrame.rejectedReason}
-                </span>
-              )}
-              {activeFrame.firedTranche && (
-                <span className="ml-2 text-[#841F2B] font-medium">
-                  — Fired {activeFrame.firedTranche}
-                </span>
-              )}
-            </span>
-          </div>
-          <div className="text-[12.5px] text-[#534842]">
-            Unprotected: liquidated (−100%) · Late stop: −11.4% slip ·{" "}
-            <strong className="text-[#211B18]">Leaf Drop + Cut to Phi: −2.1%</strong>
-          </div>
-        </div>
-      )}
-
-      <main className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-3">
-        {/* MOBILE STANDING-ORDERS STACK (< md) — zero table overflow at 390px */}
-        <div className="md:hidden divide-y divide-[#211B18]/12 border-b border-[#211B18]/15">
-          {sortedRules.map((rule) => {
-            const isExpanded = expandedId === rule.id;
-            const mark = liveMarkFor(rule.market);
-            const dirSign = rule.side === "Long" ? 1 : -1;
-            const pnlUsd = (mark - rule.entryPrice) * rule.baseSize * dirSign;
-            const notionalUsd = Math.abs(rule.baseSize * mark);
-            const effectiveProb =
-              mode === "replay" && rule.market === "SOL-PERP"
-                ? activeFrame.probYes
-                : shockProbById[rule.id] ?? rule.currentProb;
-            const effectiveL =
-              mode === "replay" && rule.market === "SOL-PERP"
-                ? activeFrame.poolDepthUsdg / 0.35
-                : rule.effectiveLiquidityUsdg * (mode === "shock" ? shockLiquidityMult : 1);
-            const breakdown = computeHedgeBreakdown({
-              notionalUsd,
-              adverseMovePct: rule.adverseMovePct,
-              currentProb: effectiveProb,
-              triggerProb: rule.triggerProb,
-              effectiveLiquidityUsdg: effectiveL,
-              minDepthUsdg: rule.minDepthUsdg,
-            });
-            const crossed =
-              rule.triggerDirection === "AboveOrEqual"
-                ? effectiveProb >= rule.triggerProb
-                : effectiveProb <= rule.triggerProb;
-            let displayStatus: RuleStatus = rule.status;
-            if ((mode === "shock" || mode === "replay") && rule.status === "Armed" && crossed) {
-              displayStatus = breakdown.depthPasses ? "Fired" : "Blocked (Thin)";
-            }
-            const pdas = deriveGuardianPdas(ownerStr, 0, rule.perpMarketIndex, rule.trancheId);
-
-            return (
-              <div key={rule.id} className="min-w-0">
-                <div
-                  onClick={() => setExpandedId(isExpanded ? null : rule.id)}
-                  className={`py-3.5 cursor-pointer transition-colors tnum ${
-                    isExpanded ? "bg-[#EAE0D2] -mx-4 px-4" : ""
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-medium text-[14.5px] text-[#211B18]">
-                        {rule.market} {rule.side} {rule.side === "Long" ? "+" : "−"}
-                        {rule.baseSize}
-                      </div>
-                      <div className="text-[12.5px] text-[#534842]">
-                        Entry ${fmtPrice(rule.entryPrice)} · Mark ${fmtPrice(mark)} ·{" "}
-                        {fmtUsd(pnlUsd, true)}
-                      </div>
-                    </div>
-                    <div
-                      className="flex items-center gap-2.5 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {displayStatus === "Armed" ? (
-                        <span className="inline-block px-2 py-0.5 text-[12px] font-medium border border-[#841F2B] text-[#841F2B] bg-[#841F2B]/[0.06]">
-                          Armed
-                        </span>
-                      ) : (
-                        <span className="text-[12.5px] text-[#534842] font-medium">
-                          {displayStatus}
-                        </span>
-                      )}
-                      {rule.status === "Armed" ? (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleArm(rule.id)}
-                          className="text-[12.5px] font-medium text-[#841F2B] underline cursor-pointer"
-                        >
-                          Revoke
-                        </button>
-                      ) : rule.status === "Waiting" || rule.status === "Revoked" ? (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleArm(rule.id)}
-                          className="text-[12.5px] font-medium text-[#211B18] underline cursor-pointer"
-                        >
-                          Arm
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="mt-2 text-[13px] text-[#211B18]">
-                    {rule.watchingQuestion} —{" "}
-                    <strong>{(effectiveProb * 100).toFixed(1)}% YES</strong> · depth $
-                    {breakdown.currentDepthUsdg.toFixed(0)}
-                  </div>
-                  <div className="mt-0.5 text-[12.5px] text-[#534842]">
-                    {rule.triggerDirection === "AboveOrEqual" ? "≥" : "≤"}{" "}
-                    {Math.round(rule.triggerProb * 100)}% (min ${rule.minDepthUsdg}) → Cut{" "}
-                    {rule.cutBase} {rule.market.replace("-PERP", "")} · {rule.trancheLabel}
-                  </div>
+      {/* Main 2-Column Trading Desk */}
+      <main className="max-w-[1440px] mx-auto px-4 lg:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT COLUMN (~67%): Hero Interactive Chart + Bottom Tabbed Desk */}
+        <div className="lg:col-span-8 space-y-5 min-w-0">
+          {/* Interactive Chart Panel */}
+          <section className="bg-[#111419] border border-[#222730] rounded-2xl p-5">
+            {/* Market & Bound Event Header */}
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[#F3F5F7]">
+                    {selectedRule.market}
+                  </h1>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[11.5px] font-medium font-mono-num ${
+                      selectedRule.side === "Long"
+                        ? "bg-[#00C805]/15 text-[#00C805]"
+                        : "bg-[#F6465D]/15 text-[#F6465D]"
+                    }`}
+                  >
+                    {selectedRule.side} {selectedRule.side === "Long" ? "+" : "-"}
+                    {selectedRule.baseSize} {assetTicker}
+                  </span>
                 </div>
-                {isExpanded && (
-                  <div className="bg-[#EFE7DB] -mx-4 px-4 py-4 border-t border-[#211B18]/12">
-                    {renderDrawerBody(rule, effectiveProb, effectiveL, breakdown, notionalUsd, pdas)}
-                  </div>
-                )}
+                <div className="flex items-baseline gap-3 mt-1 font-mono-num">
+                  <span className="text-[30px] leading-none font-semibold tracking-[-0.03em] text-[#F3F5F7]">
+                    ${fmtPrice(activeMark)}
+                  </span>
+                  <span
+                    className={`text-[13.5px] font-medium ${
+                      activePnlUsd >= 0 ? "text-[#00C805]" : "text-[#F6465D]"
+                    }`}
+                  >
+                    {fmtUsd(activePnlUsd, true)} ({activePnlPct >= 0 ? "+" : ""}
+                    {activePnlPct.toFixed(2)}%)
+                  </span>
+                </div>
               </div>
-            );
-          })}
-        </div>
 
-        {/* DESKTOP 6-COLUMN LEDGER TABLE (>= md) */}
-        <div className="hidden md:block">
-          <table className="w-full border-collapse text-left text-[14px]">
-            <thead>
-              <tr className="border-b border-[#211B18]/25 text-[12.5px] font-medium text-[#534842]">
-                <th className="py-2.5 pr-4 font-medium">Position</th>
-                <th className="py-2.5 px-3 font-medium">Watching (PREDICT pm-AMM)</th>
-                <th className="py-2.5 px-3 font-medium">Trigger &amp; depth</th>
-                <th className="py-2.5 px-3 font-medium">Cut &amp; cap</th>
-                <th className="py-2.5 px-3 font-medium">Status</th>
-                <th className="py-2.5 pl-3 text-right font-medium">Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedRules.map((rule) => {
-                const isExpanded = expandedId === rule.id;
-                const mark = liveMarkFor(rule.market);
-                const dirSign = rule.side === "Long" ? 1 : -1;
-                const pnlUsd = (mark - rule.entryPrice) * rule.baseSize * dirSign;
-                const notionalUsd = Math.abs(rule.baseSize * mark);
-                const effectiveProb =
-                  mode === "replay" && rule.market === "SOL-PERP"
-                    ? activeFrame.probYes
-                    : shockProbById[rule.id] ?? rule.currentProb;
-                const effectiveL =
-                  mode === "replay" && rule.market === "SOL-PERP"
-                    ? activeFrame.poolDepthUsdg / 0.35
-                    : rule.effectiveLiquidityUsdg * (mode === "shock" ? shockLiquidityMult : 1);
-                const breakdown = computeHedgeBreakdown({
-                  notionalUsd,
-                  adverseMovePct: rule.adverseMovePct,
-                  currentProb: effectiveProb,
-                  triggerProb: rule.triggerProb,
-                  effectiveLiquidityUsdg: effectiveL,
-                  minDepthUsdg: rule.minDepthUsdg,
-                });
-                const crossed =
-                  rule.triggerDirection === "AboveOrEqual"
-                    ? effectiveProb >= rule.triggerProb
-                    : effectiveProb <= rule.triggerProb;
-                let displayStatus: RuleStatus = rule.status;
-                if ((mode === "shock" || mode === "replay") && rule.status === "Armed" && crossed) {
-                  displayStatus = breakdown.depthPasses ? "Fired" : "Blocked (Thin)";
-                }
-                const pdas = deriveGuardianPdas(ownerStr, 0, rule.perpMarketIndex, rule.trancheId);
+              {/* Right: Bound PREDICT pm-AMM Event Pill + Mode Switcher */}
+              <div className="flex flex-col sm:items-end gap-2">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#181C23] border border-[#262C36] text-[12.5px]">
+                  <span className="w-2 h-2 rounded-full bg-[#3B82F6] shrink-0" />
+                  <span className="text-[#F3F5F7] font-medium truncate max-w-[230px]">
+                    {selectedRule.watchingQuestion}
+                  </span>
+                  <span className="font-mono-num text-[#3B82F6] font-semibold shrink-0">
+                    {(effectiveProb * 100).toFixed(1)}%
+                  </span>
+                </div>
 
-                return (
-                  <React.Fragment key={rule.id}>
-                    <tr
-                      onClick={() => setExpandedId(isExpanded ? null : rule.id)}
-                      className={`border-b border-[#211B18]/12 cursor-pointer transition-colors ${
-                        isExpanded ? "bg-[#EAE0D2]" : "hover:bg-[#EDE4D8]"
+                {/* Clean Segmented Mode Switcher */}
+                <div className="inline-flex items-center p-0.5 rounded-lg bg-[#0B0D10] border border-[#222730] text-[12px]">
+                  {(
+                    [
+                      ["live", "Live"],
+                      ["shock", "Shock Test"],
+                      ["replay", "FOMC Replay"],
+                    ] as [ChartMode, string][]
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setChartMode(m)}
+                      className={`px-3 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                        chartMode === m
+                          ? "bg-[#222730] text-[#F3F5F7]"
+                          : "text-[#8A94A6] hover:text-[#F3F5F7]"
                       }`}
                     >
-                      <td className="py-3.5 pr-4 align-top tnum">
-                        <div className="font-medium text-[#211B18]">
-                          {rule.market} {rule.side} {rule.side === "Long" ? "+" : "−"}
-                          {rule.baseSize}
-                        </div>
-                        <div className="text-[12.5px] text-[#534842]">
-                          Entry ${fmtPrice(rule.entryPrice)} · Mark ${fmtPrice(mark)} ·{" "}
-                          {fmtUsd(pnlUsd, true)}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 align-top">
-                        <div className="text-[#211B18]">{rule.watchingQuestion}</div>
-                        <div className="text-[12.5px] text-[#534842] tnum flex items-center gap-2 mt-0.5">
-                          {mode === "shock" ? (
-                            <span
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-2"
-                            >
-                              <input
-                                type="range"
-                                min={5}
-                                max={95}
-                                value={Math.round(effectiveProb * 100)}
-                                onChange={(e) =>
-                                  setShockProbById((prev) => ({
-                                    ...prev,
-                                    [rule.id]: Number(e.target.value) / 100,
-                                  }))
-                                }
-                                className="w-20"
-                              />
-                              <span className="font-serif-display italic text-[14px] text-[#211B18]">
-                                {(effectiveProb * 100).toFixed(1)}% YES
-                              </span>
-                            </span>
-                          ) : (
-                            <span>
-                              Live <strong>{(effectiveProb * 100).toFixed(1)}% YES</strong> ·
-                              Gaussian depth ${breakdown.currentDepthUsdg.toFixed(0)}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 align-top tnum">
-                        <div>
-                          {rule.triggerDirection === "AboveOrEqual" ? "≥" : "≤"}{" "}
-                          <strong>{Math.round(rule.triggerProb * 100)}%</strong> · min $
-                          {rule.minDepthUsdg} depth
-                        </div>
-                        <div className="text-[12.5px] text-[#534842]">
-                          {rule.trancheLabel} · {rule.minArmSlots}-slot delay
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 align-top tnum">
-                        <div>
-                          Reduce <strong>{rule.cutBase}</strong>{" "}
-                          {rule.market.replace("-PERP", "")}
-                        </div>
-                        <div className="text-[12.5px] text-[#534842]">
-                          Reduce-only IOC · {(rule.maxSlippageBps / 100).toFixed(1)}% max slip
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 align-top">
-                        {displayStatus === "Armed" ? (
-                          <span className="inline-block px-2 py-0.5 text-[12px] font-medium border border-[#841F2B] text-[#841F2B] bg-[#841F2B]/[0.06]">
-                            Armed
-                          </span>
-                        ) : displayStatus === "Blocked (Thin)" ? (
-                          <span className="inline-block px-2 py-0.5 text-[12px] font-medium border border-[#211B18]/45 text-[#841F2B]">
-                            Blocked (thin)
-                          </span>
-                        ) : (
-                          <span className="text-[13px] text-[#534842] font-medium">
-                            {displayStatus}
-                          </span>
-                        )}
-                      </td>
-
-                      <td
-                        className="py-3.5 pl-3 align-top text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {rule.status === "Armed" ? (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleArm(rule.id)}
-                            className="text-[13px] font-medium text-[#841F2B] hover:underline cursor-pointer"
-                          >
-                            Revoke
-                          </button>
-                        ) : rule.status === "Waiting" || rule.status === "Revoked" ? (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleArm(rule.id)}
-                            className="text-[13px] font-medium text-[#211B18] underline hover:text-[#841F2B] cursor-pointer"
-                          >
-                            Arm
-                          </button>
-                        ) : (
-                          <span className="text-[12.5px] text-[#6C5F58] tnum">
-                            {rule.txSig || "Consumed"}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-
-                    {isExpanded && (
-                      <tr className="border-b border-[#211B18]/18 bg-[#EFE7DB]">
-                        <td colSpan={6} className="py-3 px-5">
-                          {renderDrawerBody(
-                            rule,
-                            effectiveProb,
-                            effectiveL,
-                            breakdown,
-                            notionalUsd,
-                            pdas
-                          )}
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Dedicated Attach Standing Order Composer (separated cleanly from ledger rows) */}
-        <section className="mt-4 pt-3.5 pb-5 border-t-2 border-[#211B18]/30">
-          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
-            <h2 className="font-serif-display text-[17px] font-medium text-[#211B18]">
-              Attach standing order
-            </h2>
-            <span className="text-[12.5px] text-[#534842]">
-              Bind a Drift subaccount position to a PREDICT pm-AMM pool with on-chain depth and slippage caps
-            </span>
-          </div>
-
-          <form
-            onSubmit={handleAddInlineRule}
-            className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center text-[13.5px]"
-          >
-            <div className="md:col-span-2">
-              <select
-                ref={entryMarketRef}
-                value={newMarket}
-                onChange={(e) => {
-                  setNewMarket(e.target.value as any);
-                  setEntryPreviewed(false);
-                }}
-                aria-label="Drift perp position"
-                className="w-full bg-transparent border-b border-[#211B18]/30 py-1 focus:outline-none focus:border-[#841F2B]"
-              >
-                <option value="SOL-PERP">SOL-PERP Long</option>
-                <option value="BTC-PERP">BTC-PERP Long</option>
-                <option value="ETH-PERP">ETH-PERP Long</option>
-              </select>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
-            <div className="md:col-span-4">
+            {/* Dual-Series Interactive Chart */}
+            <TaperChartSvg
+              points={chartPoints}
+              triggerProb={ticketTriggerPct / 100}
+              direction={selectedRule.triggerDirection}
+              positivePnl={activePnlUsd >= 0}
+              activeIndex={chartMode === "replay" ? replayIdx : undefined}
+              onSelectIndex={chartMode === "replay" ? (i) => { setReplayPlaying(false); setReplayIdx(i); } : undefined}
+            />
+
+            {/* Contextual Controls for Shock Test or FOMC Replay */}
+            {chartMode === "shock" && (
+              <div className="mt-4 pt-3.5 border-t border-[#222730] grid grid-cols-1 sm:grid-cols-2 gap-4 text-[12.5px]">
+                <label className="flex flex-col gap-1.5">
+                  <div className="flex justify-between font-mono-num">
+                    <span className="text-[#8A94A6]">Simulated PREDICT YES Odds</span>
+                    <span className="text-[#3B82F6] font-semibold">
+                      {(effectiveProb * 100).toFixed(0)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    step={1}
+                    value={Math.round(effectiveProb * 100)}
+                    onChange={(e) => setShockProb(Number(e.target.value) / 100)}
+                    className="w-full"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5">
+                  <div className="flex justify-between font-mono-num">
+                    <span className="text-[#8A94A6]">pm-AMM Pool Liquidity (Depth Gate Test)</span>
+                    <span className={breakdown.depthPasses ? "text-[#00C805]" : "text-[#F6465D]"}>
+                      {Math.round(shockLiqMult * 100)}% (${breakdown.currentDepthUsdg.toFixed(0)})
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={1.5}
+                    step={0.05}
+                    value={shockLiqMult}
+                    onChange={(e) => setShockLiqMult(Number(e.target.value))}
+                    className="w-full"
+                  />
+                </label>
+              </div>
+            )}
+
+            {chartMode === "replay" && (
+              <div className="mt-4 pt-3.5 border-t border-[#222730] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[12.5px]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => setReplayPlaying((p) => !p)}
+                    className="px-3 py-1 rounded-md bg-[#F3F5F7] text-[#0B0D10] font-semibold cursor-pointer"
+                  >
+                    {replayPlaying ? "Pause" : "Play"}
+                  </button>
+                  {REPLAY_FRAMES.map((f, i) => (
+                    <button
+                      key={f.label}
+                      type="button"
+                      onClick={() => {
+                        setReplayPlaying(false);
+                        setReplayIdx(i);
+                      }}
+                      className={`px-2 py-1 rounded-md font-mono-num text-[11.5px] cursor-pointer transition-colors ${
+                        i === replayIdx
+                          ? "bg-[#222730] text-[#F3F5F7]"
+                          : f.tagKind === "block"
+                          ? "text-[#F6465D] hover:bg-[#181C23]"
+                          : f.tagKind === "fill"
+                          ? "text-[#00C805] hover:bg-[#181C23]"
+                          : "text-[#8A94A6] hover:text-[#F3F5F7]"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="font-mono-num text-[12px] text-[#8A94A6]">
+                  Unprotected: <span className="text-[#F6465D]">Liquidated</span> · Taper:{" "}
+                  <span className="text-[#00C805] font-semibold">-2.1%</span>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Bottom Tabbed Desk Panel */}
+          <section className="bg-[#111419] border border-[#222730] rounded-2xl overflow-hidden">
+            {/* Tab Bar */}
+            <div className="px-5 pt-3 border-b border-[#222730] flex items-center justify-between gap-4">
+              <div className="flex items-center gap-6 text-[13.5px]">
+                {(
+                  [
+                    ["positions", `Positions & Triggers (${rules.length})`],
+                    ["depth", "Gaussian Depth Curve"],
+                    ["receipts", `On-Chain Receipts (${auditLog.length})`],
+                  ] as [BottomTab, string][]
+                ).map(([tab, label]) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setBottomTab(tab)}
+                    className={`pb-3 font-medium transition-colors cursor-pointer border-b-2 -mb-[1px] ${
+                      bottomTab === tab
+                        ? "border-[#F3F5F7] text-[#F3F5F7]"
+                        : "border-transparent text-[#8A94A6] hover:text-[#F3F5F7]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <span className="hidden sm:inline font-mono-num text-[11.5px] text-[#5B6475] pb-2">
+                Devnet pm-AMM · {(telemetry.devnetPool.probYes * 100).toFixed(1)}% YES · $
+                {telemetry.devnetPool.executableDepthUsdg.toFixed(0)} depth
+              </span>
+            </div>
+
+            {/* TAB 1: Positions & Armed Triggers */}
+            {bottomTab === "positions" && (
+              <div>
+                {/* Mobile clean card list */}
+                <div className="md:hidden divide-y divide-[#222730]">
+                  {rules.map((rule) => {
+                    const mark = liveMarkFor(rule.market);
+                    const pnl = (mark - rule.entryPrice) * rule.baseSize * (rule.side === "Long" ? 1 : -1);
+                    const selected = rule.id === selectedRule.id;
+                    return (
+                      <div
+                        key={rule.id}
+                        onClick={() => selectRule(rule)}
+                        className={`p-4 cursor-pointer transition-colors ${
+                          selected ? "bg-[#181C23]" : "hover:bg-[#14181F]"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="font-semibold text-[14px] text-[#F3F5F7]">
+                              {rule.market}
+                            </span>{" "}
+                            <span className="font-mono-num text-[12.5px] text-[#8A94A6]">
+                              {rule.side} {rule.baseSize}
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                              rule.status === "Armed"
+                                ? "bg-[#00C805]/15 text-[#00C805]"
+                                : rule.status === "Fired"
+                                ? "bg-[#3B82F6]/15 text-[#3B82F6]"
+                                : "bg-[#222730] text-[#8A94A6]"
+                            }`}
+                          >
+                            {rule.status}
+                          </span>
+                        </div>
+                        <div className="text-[12.5px] text-[#8A94A6] mt-1 truncate">
+                          {rule.watchingQuestion}
+                        </div>
+                        <div className="flex items-center justify-between mt-2 text-[12px] font-mono-num">
+                          <span className={pnl >= 0 ? "text-[#00C805]" : "text-[#F6465D]"}>
+                            {fmtUsd(pnl, true)}
+                          </span>
+                          <span className="text-[#8A94A6]">
+                            {rule.triggerDirection === "AboveOrEqual" ? "≥" : "≤"}
+                            {Math.round(rule.triggerProb * 100)}% → −{rule.cutBase}{" "}
+                            {rule.market.replace("-PERP", "")}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop clean trading table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-[13px]">
+                    <thead>
+                      <tr className="border-b border-[#222730] text-[11.5px] text-[#5B6475] uppercase tracking-[0.04em]">
+                        <th className="py-3 pl-5 pr-3 font-medium">Position</th>
+                        <th className="py-3 px-3 font-medium">PREDICT Event</th>
+                        <th className="py-3 px-3 font-medium">Trigger</th>
+                        <th className="py-3 px-3 font-medium">Reduce Cap</th>
+                        <th className="py-3 px-3 font-medium">Status</th>
+                        <th className="py-3 pl-3 pr-5 text-right font-medium">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1C212B]">
+                      {rules.map((rule) => {
+                        const mark = liveMarkFor(rule.market);
+                        const pnl = (mark - rule.entryPrice) * rule.baseSize * (rule.side === "Long" ? 1 : -1);
+                        const selected = rule.id === selectedRule.id;
+                        const depthNow = gaussianPoolDepth(rule.currentProb, rule.effectiveLiquidityUsdg);
+                        return (
+                          <tr
+                            key={rule.id}
+                            onClick={() => selectRule(rule)}
+                            className={`cursor-pointer transition-colors ${
+                              selected ? "bg-[#181C23]" : "hover:bg-[#14181F]"
+                            }`}
+                          >
+                            <td className="py-3.5 pl-5 pr-3">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    selected ? "bg-[#00C805]" : "bg-transparent"
+                                  }`}
+                                />
+                                <div>
+                                  <div className="font-medium text-[#F3F5F7] font-mono-num">
+                                    {rule.market}{" "}
+                                    <span className={rule.side === "Long" ? "text-[#00C805]" : "text-[#F6465D]"}>
+                                      {rule.side === "Long" ? "+" : "-"}
+                                      {rule.baseSize}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11.5px] font-mono-num text-[#8A94A6]">
+                                    Entry ${fmtPrice(rule.entryPrice)} ·{" "}
+                                    <span className={pnl >= 0 ? "text-[#00C805]" : "text-[#F6465D]"}>
+                                      {fmtUsd(pnl, true)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-3">
+                              <div className="text-[#F3F5F7] max-w-[230px] truncate">
+                                {rule.watchingQuestion}
+                              </div>
+                              <div className="text-[11.5px] font-mono-num text-[#8A94A6]">
+                                <span className="text-[#3B82F6]">
+                                  {(rule.currentProb * 100).toFixed(1)}% YES
+                                </span>{" "}
+                                · ${depthNow.toFixed(0)} depth
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 font-mono-num whitespace-nowrap">
+                              <div className="text-[#F3F5F7]">
+                                {rule.triggerDirection === "AboveOrEqual" ? "≥" : "≤"}{" "}
+                                {Math.round(rule.triggerProb * 100)}%
+                              </div>
+                              <div className="text-[11.5px] text-[#8A94A6]">
+                                min ${rule.minDepthUsdg} · {rule.trancheLabel}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 font-mono-num whitespace-nowrap">
+                              <div className="text-[#F3F5F7]">
+                                -{rule.cutBase} {rule.market.replace("-PERP", "")}
+                              </div>
+                              <div className="text-[11.5px] text-[#8A94A6]">
+                                IOC · {(rule.maxSlippageBps / 100).toFixed(1)}% slip
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-3">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11.5px] font-medium ${
+                                  rule.status === "Armed"
+                                    ? "bg-[#00C805]/15 text-[#00C805]"
+                                    : rule.status === "Fired"
+                                    ? "bg-[#3B82F6]/15 text-[#3B82F6]"
+                                    : "bg-[#222730] text-[#8A94A6]"
+                                }`}
+                              >
+                                {rule.status}
+                              </span>
+                            </td>
+                            <td
+                              className="py-3.5 pl-3 pr-5 text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {rule.status === "Armed" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleArm(rule)}
+                                  className="text-[12.5px] font-medium text-[#8A94A6] hover:text-[#F6465D] cursor-pointer"
+                                >
+                                  Revoke
+                                </button>
+                              ) : rule.status === "Waiting" || rule.status === "Revoked" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleArm(rule)}
+                                  className="text-[12.5px] font-medium text-[#00C805] hover:underline cursor-pointer"
+                                >
+                                  Arm
+                                </button>
+                              ) : (
+                                <span className="font-mono-num text-[12px] text-[#5B6475]">
+                                  {rule.txSig || "Consumed"}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: Gaussian Depth Curve (PREDICT Spark pm-AMM math view) */}
+            {bottomTab === "depth" && (
+              <div className="p-5 grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+                <div className="md:col-span-7">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-[13.5px] font-medium text-[#F3F5F7]">
+                      PREDICT pm-AMM Gaussian Depth V(P) = L · φ(z)
+                    </span>
+                    <span className="font-mono-num text-[11.5px] text-[#8A94A6]">
+                      Pool {selectedRule.pmAmmPoolAddress.slice(0, 8)}…
+                    </span>
+                  </div>
+                  <GaussianCurveSvg
+                    currentProb={effectiveProb}
+                    triggerProb={ticketTriggerPct / 100}
+                    effectiveLiquidityUsdg={effectiveL}
+                    coveredRatio={breakdown.coveredRatio}
+                    minDepthUsdg={ticketMinDepth}
+                    direction={selectedRule.triggerDirection}
+                  />
+                  <div className="flex items-center gap-5 mt-2 text-[12px] text-[#8A94A6]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#3B82F6]/40 border border-[#3B82F6]" />
+                      pm-AMM Hedge ({Math.round(breakdown.coveredRatio * 100)}%)
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-sm bg-[#F6465D]/30 border border-[#F6465D]" />
+                      Residual PDA Cut
+                    </span>
+                  </div>
+                </div>
+
+                <div className="md:col-span-5 grid grid-cols-2 gap-3 font-mono-num">
+                  <div className="p-3.5 rounded-xl bg-[#181C23] border border-[#222730]">
+                    <div className="text-[11.5px] text-[#8A94A6] font-sans">Executable Depth</div>
+                    <div className="text-[18px] font-semibold text-[#F3F5F7] mt-1">
+                      ${breakdown.currentDepthUsdg.toFixed(0)}
+                    </div>
+                    <div className={`text-[11.5px] mt-0.5 ${breakdown.depthPasses ? "text-[#00C805]" : "text-[#F6465D]"}`}>
+                      {breakdown.depthPasses ? `Passes $${ticketMinDepth} min` : `Below $${ticketMinDepth} min`}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#181C23] border border-[#222730]">
+                    <div className="text-[11.5px] text-[#8A94A6] font-sans">Est. Event Shock</div>
+                    <div className="text-[18px] font-semibold text-[#F3F5F7] mt-1">
+                      {fmtUsd(breakdown.estimatedShockLossUsd)}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A94A6] mt-0.5">
+                      on {fmtUsd(activeNotionalUsd)}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#181C23] border border-[#222730]">
+                    <div className="text-[11.5px] text-[#8A94A6] font-sans">pm-AMM Cover</div>
+                    <div className="text-[18px] font-semibold text-[#3B82F6] mt-1">
+                      {fmtUsd(breakdown.netHedgeGainUsd)}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A94A6] mt-0.5">
+                      {fmtUsd(breakdown.recommendedSpendUsdg)} spend
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-[#181C23] border border-[#222730]">
+                    <div className="text-[11.5px] text-[#8A94A6] font-sans">Residual PDA Cut</div>
+                    <div className="text-[18px] font-semibold text-[#F6465D] mt-1">
+                      {fmtUsd(breakdown.residualGapUsd)}
+                    </div>
+                    <div className="text-[11.5px] text-[#8A94A6] mt-0.5">
+                      -{ticketCutBase} {assetTicker} IOC
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: On-Chain Receipts & Security Invariants */}
+            {bottomTab === "receipts" && (
+              <div className="p-5 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[12px] font-mono-num">
+                  <div className="p-3 rounded-xl bg-[#181C23] border border-[#222730]">
+                    <div className="text-[#8A94A6] font-sans">Policy Guardian PDA</div>
+                    <div className="text-[#F3F5F7] mt-0.5">EQZDeUDM…Lwxc</div>
+                    <div className="text-[#00C805] text-[11px] mt-0.5">Non-custodial · Reduce-only</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#181C23] border border-[#222730]">
+                    <div className="text-[#8A94A6] font-sans">PREDICT Spark pm-AMM</div>
+                    <div className="text-[#F3F5F7] mt-0.5">EvWE8LGz…75yV</div>
+                    <div className="text-[#3B82F6] text-[11px] mt-0.5">On-chain Φ/φ depth verified</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#181C23] border border-[#222730] flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-[#8A94A6] font-sans">OrbitFlare Keeper</div>
+                      <div className="text-[#F3F5F7] mt-0.5">{telemetry.feedLatencyMs} ms RTT</div>
+                    </div>
+                    <LatencySparklineSvg samplesMs={latencySamples} budgetMs={400} />
+                  </div>
+                </div>
+
+                <ul className="divide-y divide-[#1C212B] text-[13px]">
+                  {auditLog.map((entry) => (
+                    <li key={entry.id} className="py-2.5 flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                              entry.kind === "Executed"
+                                ? "bg-[#00C805]/15 text-[#00C805]"
+                                : entry.kind === "Rejected" || entry.kind === "Revoked"
+                                ? "bg-[#F6465D]/15 text-[#F6465D]"
+                                : "bg-[#3B82F6]/15 text-[#3B82F6]"
+                            }`}
+                          >
+                            {entry.kind}
+                          </span>
+                          <span className="text-[#F3F5F7] font-medium truncate">{entry.summary}</span>
+                        </div>
+                        <div className="text-[12px] text-[#8A94A6] font-mono-num mt-0.5">
+                          {entry.detail}
+                        </div>
+                      </div>
+                      <span className="text-[12px] font-mono-num text-[#5B6475] shrink-0">
+                        {entry.timeLabel}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* RIGHT COLUMN (~33%): Sticky Order Ticket (Robinhood / Webull / Coinbase style) */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-[72px]">
+          <form
+            onSubmit={handleArmFromTicket}
+            className="bg-[#111419] border border-[#222730] rounded-2xl p-4 space-y-3"
+          >
+            {/* Segmented Ticket Mode Tabs */}
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-[#0B0D10] border border-[#222730] text-[13px] font-medium">
+              <button
+                type="button"
+                onClick={() => setTicketTab("taper")}
+                className={`py-2 rounded-lg transition-colors cursor-pointer ${
+                  ticketTab === "taper"
+                    ? "bg-[#1D222B] text-[#F3F5F7]"
+                    : "text-[#8A94A6] hover:text-[#F3F5F7]"
+                }`}
+              >
+                Auto-Taper
+              </button>
+              <button
+                type="button"
+                onClick={() => setTicketTab("hedge")}
+                className={`py-2 rounded-lg transition-colors cursor-pointer ${
+                  ticketTab === "hedge"
+                    ? "bg-[#1D222B] text-[#F3F5F7]"
+                    : "text-[#8A94A6] hover:text-[#F3F5F7]"
+                }`}
+              >
+                pm-AMM Hedge
+              </button>
+            </div>
+
+            {/* Bound Position Readout */}
+            <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#181C23] border border-[#222730] text-[13px]">
+              <span className="text-[#8A94A6]">Position</span>
+              <span className="font-mono-num font-medium text-[#F3F5F7]">
+                {selectedRule.market} {selectedRule.side} {selectedRule.baseSize} {assetTicker}
+              </span>
+            </div>
+
+            {/* PREDICT pm-AMM Event Market Selector */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[12px]">
+                <label htmlFor="ticket-market" className="text-[#8A94A6] font-medium">
+                  PREDICT pm-AMM Market
+                </label>
+                <span className="font-mono-num text-[#3B82F6]">
+                  Live {(effectiveProb * 100).toFixed(1)}% YES
+                </span>
+              </div>
               <input
+                id="ticket-market"
                 type="text"
                 list="devnet-pmamm-pools"
-                value={newQuestion}
-                onChange={(e) => {
-                  setNewQuestion(e.target.value);
-                  setEntryPreviewed(false);
-                }}
-                placeholder="Attach PREDICT pm-AMM market..."
-                className="w-full bg-transparent border-b border-[#211B18]/30 py-1 focus:outline-none focus:border-[#841F2B]"
+                value={ticketQuestion}
+                onChange={(e) => setTicketQuestion(e.target.value)}
+                placeholder="Select Devnet pm-AMM pool..."
+                className="w-full px-3 py-2.5 rounded-xl bg-[#181C23] border border-[#262C36] text-[13.5px] text-[#F3F5F7] placeholder:text-[#5B6475] focus:outline-none focus:border-[#4B5565]"
               />
               <datalist id="devnet-pmamm-pools">
                 {(telemetry.devnetPools || []).map((p) => (
                   <option
                     key={p.pubkey}
                     value={p.title}
-                    label={`${(p.probYes * 100).toFixed(1)}% YES · depth $${p.executableDepthUsdg.toFixed(0)} · Devnet`}
+                    label={`${(p.probYes * 100).toFixed(1)}% YES · $${p.executableDepthUsdg.toFixed(0)} depth`}
                   />
                 ))}
               </datalist>
             </div>
 
-            <div className="md:col-span-4 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 tnum">
-              <span className="inline-flex items-center gap-1">
-                <span className="text-[#534842] text-[12px]">Trig ≥</span>
-                <input
-                  type="number"
-                  min={5}
-                  max={95}
-                  aria-label="Trigger probability percent"
-                  value={newTriggerPct}
-                  onChange={(e) => {
-                    setNewTriggerPct(Number(e.target.value));
-                    setEntryPreviewed(false);
+            {ticketTab === "taper" ? (
+              <>
+                {/* Trigger Probability + Presets */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <label htmlFor="ticket-trigger" className="text-[#8A94A6] font-medium">
+                      Trigger Odds ({selectedRule.triggerDirection === "AboveOrEqual" ? "≥" : "≤"})
+                    </label>
+                    <span className="text-[#5B6475]">4-slot anti-flash delay</span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="ticket-trigger"
+                      type="number"
+                      min={5}
+                      max={95}
+                      value={ticketTriggerPct}
+                      onChange={(e) => setTicketTriggerPct(Number(e.target.value))}
+                      className="w-full px-3 py-2.5 pr-9 rounded-xl bg-[#181C23] border border-[#262C36] font-mono-num text-[15px] font-medium text-[#F3F5F7] focus:outline-none focus:border-[#4B5565]"
+                    />
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono-num text-[13px] text-[#8A94A6]">
+                      %
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                    {[65, 70, 75, 80].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setTicketTriggerPct(pct)}
+                        className={`py-1 rounded-lg font-mono-num text-[12px] cursor-pointer transition-colors ${
+                          ticketTriggerPct === pct
+                            ? "bg-[#262C36] text-[#F3F5F7] font-semibold"
+                            : "bg-[#181C23] text-[#8A94A6] hover:text-[#F3F5F7]"
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Reduce-Only Size + % Presets */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <label htmlFor="ticket-size" className="text-[#8A94A6] font-medium">
+                      Reduce Size (Reduce-Only IOC)
+                    </label>
+                    <span className="font-mono-num text-[#5B6475]">
+                      Max {selectedRule.baseSize} {assetTicker}
+                    </span>
+                  </div>
+                  <div className="relative">
+                    <input
+                      id="ticket-size"
+                      type="number"
+                      min={0.05}
+                      step={0.1}
+                      max={selectedRule.baseSize}
+                      value={ticketCutBase}
+                      onChange={(e) => setTicketCutBase(Number(e.target.value))}
+                      className="w-full px-3 py-2.5 pr-12 rounded-xl bg-[#181C23] border border-[#262C36] font-mono-num text-[15px] font-medium text-[#F3F5F7] focus:outline-none focus:border-[#4B5565]"
+                    />
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 font-mono-num text-[12.5px] text-[#8A94A6]">
+                      {assetTicker}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                    {[0.25, 0.5, 0.75, 1.0].map((frac) => {
+                      const val = Number((selectedRule.baseSize * frac).toFixed(2));
+                      return (
+                        <button
+                          key={frac}
+                          type="button"
+                          onClick={() => setTicketCutBase(val)}
+                          className={`py-1 rounded-lg font-mono-num text-[12px] cursor-pointer transition-colors ${
+                            Math.abs(ticketCutBase - val) < 0.05
+                              ? "bg-[#262C36] text-[#F3F5F7] font-semibold"
+                              : "bg-[#181C23] text-[#8A94A6] hover:text-[#F3F5F7]"
+                          }`}
+                        >
+                          {Math.round(frac * 100)}%
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Compact Safety Bounds */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="ticket-depth" className="text-[12px] text-[#8A94A6] font-medium">
+                      Min Depth (USDG)
+                    </label>
+                    <input
+                      id="ticket-depth"
+                      type="number"
+                      min={50}
+                      step={25}
+                      value={ticketMinDepth}
+                      onChange={(e) => setTicketMinDepth(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl bg-[#181C23] border border-[#262C36] font-mono-num text-[13.5px] text-[#F3F5F7] focus:outline-none focus:border-[#4B5565]"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="ticket-slip" className="text-[12px] text-[#8A94A6] font-medium">
+                      Max Slippage (%)
+                    </label>
+                    <input
+                      id="ticket-slip"
+                      type="number"
+                      min={0.5}
+                      max={10}
+                      step={0.5}
+                      value={ticketSlippagePct}
+                      onChange={(e) => setTicketSlippagePct(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl bg-[#181C23] border border-[#262C36] font-mono-num text-[13.5px] text-[#F3F5F7] focus:outline-none focus:border-[#4B5565]"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              /* pm-AMM Hedge Tab */
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px]">
+                    <label htmlFor="hedge-spend" className="text-[#8A94A6] font-medium">
+                      Buy YES Insurance Leg (USDG)
+                    </label>
+                    <span className="font-mono-num text-[#5B6475]">
+                      Rec {fmtUsd(breakdown.recommendedSpendUsdg)}
+                    </span>
+                  </div>
+                  <input
+                    id="hedge-spend"
+                    type="number"
+                    min={10}
+                    step={10}
+                    value={hedgeSpendUsdg}
+                    onChange={(e) => setHedgeSpendUsdg(Number(e.target.value))}
+                    className="w-full px-3 py-2.5 rounded-xl bg-[#181C23] border border-[#262C36] font-mono-num text-[15px] font-medium text-[#F3F5F7] focus:outline-none focus:border-[#4B5565]"
+                  />
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[25, 50, 70, 120].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setHedgeSpendUsdg(amt)}
+                        className={`py-1 rounded-lg font-mono-num text-[12px] cursor-pointer ${
+                          hedgeSpendUsdg === amt
+                            ? "bg-[#262C36] text-[#F3F5F7] font-semibold"
+                            : "bg-[#181C23] text-[#8A94A6] hover:text-[#F3F5F7]"
+                        }`}
+                      >
+                        ${amt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-[#181C23] border border-[#222730] text-[12.5px] text-[#8A94A6]">
+                  Routes atomically through PREDICT Spark <span className="font-mono-num text-[#F3F5F7]">buy_outcome_tokens + swap</span> with Newton-Raphson Gaussian slippage bounds.
+                </div>
+              </div>
+            )}
+
+            {/* Compact Live Gaussian Depth Gate Meter */}
+            <div className="p-3 rounded-xl bg-[#0B0D10] border border-[#222730] space-y-2">
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="text-[#8A94A6]">Gaussian Depth Gate</span>
+                <span
+                  className={`font-mono-num font-semibold ${
+                    breakdown.depthPasses ? "text-[#00C805]" : "text-[#F6465D]"
+                  }`}
+                >
+                  ${breakdown.currentDepthUsdg.toFixed(0)} / ${ticketMinDepth} min ·{" "}
+                  {breakdown.depthPasses ? "PASS" : "THIN"}
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#1C212B] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-200"
+                  style={{
+                    width: `${Math.max(6, depthRatioPct)}%`,
+                    backgroundColor: breakdown.depthPasses ? "#00C805" : "#F6465D",
                   }}
-                  className="w-10 bg-transparent border-b border-[#211B18]/30 py-1 text-right focus:outline-none focus:border-[#841F2B]"
                 />
-                <span className="text-[#534842] text-[12px]">%</span>
-              </span>
-              <span className="text-[#211B18]/30">·</span>
-              <span className="inline-flex items-center gap-1">
-                <span className="text-[#534842] text-[12px]">Min $</span>
-                <input
-                  type="number"
-                  min={50}
-                  max={5000}
-                  step={25}
-                  aria-label="Minimum Gaussian depth USDG"
-                  value={newMinDepth}
-                  onChange={(e) => {
-                    setNewMinDepth(Number(e.target.value));
-                    setEntryPreviewed(false);
-                  }}
-                  className="w-12 bg-transparent border-b border-[#211B18]/30 py-1 text-right focus:outline-none focus:border-[#841F2B]"
-                />
-              </span>
-              <span className="text-[#211B18]/30">·</span>
-              <span className="inline-flex items-center gap-1">
-                <span className="text-[#534842] text-[12px]">Cut</span>
-                <input
-                  type="number"
-                  min={0.1}
-                  step={0.5}
-                  aria-label="Cut base amount"
-                  value={newCutBase}
-                  onChange={(e) => {
-                    setNewCutBase(Number(e.target.value));
-                    setEntryPreviewed(false);
-                  }}
-                  className="w-11 bg-transparent border-b border-[#211B18]/30 py-1 text-right focus:outline-none focus:border-[#841F2B]"
-                />
-              </span>
-              <span className="text-[#211B18]/30">·</span>
-              <span className="inline-flex items-center gap-1">
-                <span className="text-[#534842] text-[12px]">Slip</span>
-                <input
-                  type="number"
-                  min={0.5}
-                  max={10}
-                  step={0.5}
-                  aria-label="Max slippage percent"
-                  value={newSlippagePct}
-                  onChange={(e) => {
-                    setNewSlippagePct(Number(e.target.value));
-                    setEntryPreviewed(false);
-                  }}
-                  className="w-9 bg-transparent border-b border-[#211B18]/30 py-1 text-right focus:outline-none focus:border-[#841F2B]"
-                />
-                <span className="text-[#534842] text-[12px]">%</span>
-              </span>
+              </div>
             </div>
 
-            <div className="md:col-span-2 md:text-right">
+            {/* Clean 4-Row Order Summary */}
+            <div className="space-y-2 pt-1 text-[12.5px] font-mono-num">
+              <div className="flex justify-between">
+                <span className="text-[#8A94A6] font-sans">Est. event shock</span>
+                <span className="text-[#F3F5F7]">{fmtUsd(breakdown.estimatedShockLossUsd)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#8A94A6] font-sans">pm-AMM hedge cover</span>
+                <span className="text-[#3B82F6]">{fmtUsd(breakdown.netHedgeGainUsd)} net</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#8A94A6] font-sans">Residual PDA cut</span>
+                <span className="text-[#F3F5F7]">{fmtUsd(breakdown.residualGapUsd)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#8A94A6] font-sans">Custody</span>
+                <span className="text-[#00C805] font-sans font-medium">Non-custodial Delegate</span>
+              </div>
+            </div>
+
+            {/* Primary Full-Width Pill CTA (High-craft Robinhood/Coinbase/Linear white pill) */}
+            <button
+              type="submit"
+              className="w-full h-11 rounded-full bg-[#F3F5F7] hover:bg-white text-[#0B0D10] text-[14px] font-semibold transition-colors cursor-pointer"
+            >
+              {ticketTab === "taper" ? "Arm Protection" : "Quote & Buy YES Hedge"}
+            </button>
+
+            {/* Scoped Verification Actions */}
+            <div className="grid grid-cols-2 gap-2">
               <button
-                type="submit"
-                className="px-3.5 py-1.5 text-[13px] font-medium bg-[#841F2B] text-[#F5EFE6] hover:bg-[#6D1822] cursor-pointer"
+                type="button"
+                onClick={() => handleSimulateExecution(false)}
+                className="h-9 rounded-lg bg-[#181C23] border border-[#262C36] hover:bg-[#222730] text-[12.5px] font-medium text-[#F3F5F7] transition-colors cursor-pointer"
               >
-                {entryPreviewed ? "Confirm & arm PDA" : "Preview rule"}
+                Simulate Fill
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSimulateExecution(true)}
+                className="h-9 rounded-lg bg-[#181C23] border border-[#262C36] hover:border-[#F6465D]/60 text-[12.5px] font-medium text-[#F6465D] transition-colors cursor-pointer"
+              >
+                Test Thin Sweep
               </button>
             </div>
 
-            <div className="md:col-span-12 font-serif-display italic text-[14.5px] text-[#3D322D] pt-1">
-              Preview: At {newTriggerPct}% trigger, pm-AMM hedge spend{" "}
-              {fmtUsd(inlinePreview.recommendedSpendUsdg)} leaves{" "}
-              <span className="text-[#841F2B]">
-                {fmtUsd(inlinePreview.residualGapUsd)} residual gap
-              </span>{" "}
-              covered by a −{newCutBase} {newMarket.replace("-PERP", "")} reduce-only cut (depth $
-              {inlinePreview.currentDepthUsdg.toFixed(0)} vs ${newMinDepth} min —{" "}
-              {inlinePreview.depthPasses ? "passes" : "too thin"}).
+            {/* Compact PDA & Emergency Revoke Footer */}
+            <div className="pt-2 border-t border-[#222730] flex items-center justify-between text-[11.5px]">
+              <span className="font-mono-num text-[#5B6475]">
+                PDA {activePdas.policyPda.slice(0, 8)}…
+              </span>
+              <button
+                type="button"
+                onClick={handleRevokeAll}
+                className="text-[#8A94A6] hover:text-[#F6465D] font-medium transition-colors cursor-pointer"
+              >
+                Revoke all delegates
+              </button>
             </div>
           </form>
-        </section>
-
+        </aside>
       </main>
-
-      {/* Second Editorial Band: Full-Bleed Recessed #EFE7DB Surface (single crisp top edge, zero double seam) */}
-      <section className="w-full bg-[#EFE7DB] border-t border-b border-[#211B18]/18 mt-2 mb-6">
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-0 text-[13px]">
-          <div className="lg:col-span-6 lg:pr-8">
-            <h2 className="font-serif-display text-[17px] font-medium text-[#211B18] mb-2.5">
-              On-chain Policy Guardian invariants
-            </h2>
-            <dl className="divide-y divide-[#211B18]/14 border-t border-[#211B18]/18">
-              <div className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt className="font-medium text-[#211B18]">Custody model</dt>
-                <dd className="text-[#3D322D]">
-                  Zero vault custody — Drift subaccount Delegate PDA (reduce-only locked)
-                </dd>
-              </div>
-              <div className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt className="font-medium text-[#211B18]">Gaussian depth gate</dt>
-                <dd className="text-[#3D322D] tnum">
-                  On-chain P = Φ((y − x)/L) &amp; V(P) = L·φ(z) read from PREDICT pool bytes
-                </dd>
-              </div>
-              <div className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt className="font-medium text-[#211B18]">Anti-manipulation</dt>
-                <dd className="text-[#3D322D]">
-                  Two-phase arming slot delay + Drift PerpMarket oracle slippage cap
-                </dd>
-              </div>
-              <div className="py-2 flex flex-col sm:flex-row sm:justify-between gap-1">
-                <dt className="font-medium text-[#211B18]">Post-CPI &amp; replay</dt>
-                <dd className="text-[#3D322D]">
-                  Asserts exposure strictly dropped, min fill met, and consumes PDA atomically
-                </dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="lg:col-span-6 lg:border-l lg:border-[#211B18]/18 lg:pl-8">
-            <div className="flex items-baseline justify-between mb-2.5">
-              <h2 className="font-serif-display text-[17px] font-medium text-[#211B18]">
-                Keeper verification &amp; audit receipts
-              </h2>
-              <span className="text-[12px] font-medium text-[#3D322D] tnum">
-                Program EQZDeUDM…Lwxc
-              </span>
-            </div>
-            <ul className="divide-y divide-[#211B18]/14 border-t border-[#211B18]/18 tnum">
-              {auditLog.map((entry) => (
-                <li key={entry.id} className="py-2 flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[#211B18]">
-                      <span
-                        className={`inline-block mr-2 text-[12px] font-semibold ${
-                          entry.kind === "Rejected" || entry.kind === "Revoked"
-                            ? "text-[#841F2B]"
-                            : "text-[#211B18]"
-                        }`}
-                      >
-                        {entry.kind}
-                      </span>
-                      <span>{entry.summary}</span>
-                    </div>
-                    <div className="text-[12px] text-[#433833] mt-0.5">{entry.detail}</div>
-                  </div>
-                  <span className="text-[12px] text-[#433833] shrink-0">{entry.timeLabel}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      {/* Pinned 40px Bottom Live Bar (crisp opaque #F5EFE6 with 1px hairline, zero wash-out fade) */}
-      <footer className="fixed bottom-0 left-0 right-0 h-[40px] bg-[#F5EFE6] border-t border-[#211B18]/20 px-4 sm:px-6 flex items-center justify-between gap-3 text-[12px] sm:text-[12.5px] tnum z-20">
-        <div className="flex items-center gap-2 text-[#211B18] min-w-0 truncate">
-          <span
-            className="w-2 h-2 shrink-0 inline-block"
-            style={{ backgroundColor: telemetry.orbitflareOk ? "#211B18" : "#841F2B" }}
-          />
-          <span className="font-medium truncate">{telemetry.provider}</span>
-          <span className="text-[#534842] shrink-0">
-            slot {telemetry.slot ? telemetry.slot.toLocaleString() : "…"}
-          </span>
-        </div>
-
-        {mode === "replay" ? (
-          <div className="hidden sm:flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setReplayPlaying((p) => !p)}
-              className="underline text-[#211B18] cursor-pointer font-medium"
-            >
-              {replayPlaying ? "Pause" : "Play"}
-            </button>
-            <ReplayTimelineSvg
-              frames={CASCADE_FRAMES}
-              activeIndex={replayIdx}
-              onSelect={(i) => {
-                setReplayPlaying(false);
-                setReplayIdx(i);
-              }}
-            />
-            <span className="text-[#534842] w-20">{activeFrame.label}</span>
-          </div>
-        ) : (
-          <div className="hidden md:flex items-center gap-3 text-[#534842]">
-            <span>
-              feed {telemetry.feedLatencyMs} ms · decide 4 ms · re-verify 42 ms · land 190 ms
-            </span>
-            <LatencySparklineSvg samplesMs={latencySamples} budgetMs={400} />
-          </div>
-        )}
-
-        <button
-          type="button"
-          onClick={handleRevokeAll}
-          className="px-2.5 py-1 text-[12px] sm:text-[12.5px] font-medium border border-[#841F2B] text-[#841F2B] hover:bg-[#841F2B] hover:text-[#F5EFE6] transition-colors cursor-pointer shrink-0"
-        >
-          Revoke all
-        </button>
-      </footer>
     </div>
   );
 }

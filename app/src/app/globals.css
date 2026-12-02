@@ -1,16 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --bone: #F5EFE6;
-  --bone-hover: #EDE4D8;
-  --bone-drawer: #EFE7DB;
-  --ink: #211B18;
-  --ink-secondary: #534842;
-  --ink-muted: #6C5F58;
-  --hairline: rgba(33, 27, 24, 0.14);
-  --hairline-strong: rgba(33, 27, 24, 0.34);
-  --oxblood: #841F2B;
-  --oxblood-hover: #6D1822;
+  --bg: #0B0D10;
+  --surface: #111419;
+  --surface-2: #181C23;
+  --border: #222730;
+  --border-strong: #2E3542;
+  --text: #F3F5F7;
+  --text-secondary: #8A94A6;
+  --text-muted: #5B6475;
+  --green: #00C805;
+  --red: #F6465D;
+  --blue: #3B82F6;
 }
 
 * {
@@ -21,60 +22,62 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background-color: var(--bone);
-  color: var(--ink);
-  font-family: var(--font-sans), "Source Sans 3", -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans), "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: "tnum" 1;
-  scrollbar-color: rgba(33, 27, 24, 0.34) var(--bone);
+  scrollbar-color: #2E3542 #0B0D10;
   scrollbar-width: thin;
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--bone);
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(33, 27, 24, 0.28);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(33, 27, 24, 0.48);
-}
-
-.font-serif-display {
-  font-family: var(--font-serif), "Newsreader", Georgia, serif;
+.font-mono-num {
+  font-family: var(--font-mono), "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .tnum {
   font-variant-numeric: tabular-nums;
 }
 
-/* Override wallet-adapter button cleanly to match bone/ink/oxblood flat editorial physics */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0D10;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #252B36;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #363F4E;
+}
+
+/* Clean dark SF fintech wallet-adapter button */
 .wallet-adapter-button {
-  background-color: transparent !important;
-  color: var(--ink) !important;
-  border: 1px solid var(--hairline-strong) !important;
-  border-radius: 0 !important;
-  height: 32px !important;
-  padding: 0 12px !important;
-  font-family: var(--font-sans), "Source Sans 3", sans-serif !important;
+  background-color: #181C23 !important;
+  color: #F3F5F7 !important;
+  border: 1px solid #2A303B !important;
+  border-radius: 9999px !important;
+  height: 34px !important;
+  padding: 0 14px !important;
+  font-family: var(--font-sans), "Inter", sans-serif !important;
   font-size: 13px !important;
   font-weight: 500 !important;
   line-height: 1 !important;
   box-shadow: none !important;
+  transition: background-color 120ms ease, border-color 120ms ease !important;
 }
 
 .wallet-adapter-button:hover {
-  background-color: var(--bone-hover) !important;
-  border-color: var(--ink) !important;
+  background-color: #222730 !important;
+  border-color: #3C4556 !important;
 }
 
 input[type="range"] {
-  accent-color: var(--oxblood);
+  accent-color: #F3F5F7;
 }

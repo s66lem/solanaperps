@@ -7,38 +7,35 @@ interface LatencySparklineSvgProps {
   budgetMs?: number;
 }
 
-/**
- * Bespoke Render #3 (Standing Orders):
- * 50-bar OrbitFlare latency sparkline in espresso ink; over-budget bars drawn in oxblood.
- */
+/** Compact dark-mode OrbitFlare latency histogram. */
 export function LatencySparklineSvg({ samplesMs, budgetMs = 400 }: LatencySparklineSvgProps) {
-  const W = 130;
-  const H = 18;
-  const maxVal = Math.max(budgetMs * 1.25, ...samplesMs, 100);
-  const bars = samplesMs.slice(-50);
-  const step = W / Math.max(bars.length, 1);
+  const count = Math.max(1, samplesMs.length);
+  const w = 132;
+  const h = 22;
+  const maxVal = Math.max(budgetMs * 1.15, ...samplesMs, 100);
+  const barW = w / count;
 
   return (
     <svg
-      viewBox={`0 0 ${W} ${H}`}
-      width={W}
-      height={H}
-      className="inline-block align-middle select-none"
-      role="img"
-      aria-label="OrbitFlare trigger-to-fill latency sparkline"
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      className="inline-block align-middle shrink-0"
+      aria-label="OrbitFlare latency history"
     >
-      {bars.map((val, idx) => {
-        const h = Math.max(2, Math.round((val / maxVal) * (H - 2)));
-        const over = val > budgetMs;
+      {samplesMs.map((ms, idx) => {
+        const barH = Math.max(2, (ms / maxVal) * (h - 2));
+        const over = ms > budgetMs;
         return (
           <rect
             key={idx}
-            x={idx * step}
-            y={H - h}
-            width={Math.max(1.4, step - 0.9)}
-            height={h}
-            fill={over ? "#841F2B" : "#211B18"}
-            fillOpacity={over ? 0.95 : 0.65}
+            x={idx * barW}
+            y={h - barH}
+            width={Math.max(1, barW - 0.8)}
+            height={barH}
+            rx={0.5}
+            fill={over ? "#F6465D" : "#00C805"}
+            fillOpacity={over ? 0.95 : 0.7}
           />
         );
       })}

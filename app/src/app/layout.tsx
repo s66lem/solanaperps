@@ -1,33 +1,32 @@
 import type { Metadata } from "next";
-import { Newsreader, Source_Sans_3 } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import { WalletContextProvider } from "@/components/WalletContextProvider";
 import "./globals.css";
 
-const newsreader = Newsreader({
+const inter = Inter({
   subsets: ["latin"],
-  weight: ["400", "500", "600"],
-  style: ["normal", "italic"],
-  variable: "--font-serif",
-  display: "swap",
-});
-
-const sourceSans = Source_Sans_3({
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
+  weight: ["400", "500", "600", "700"],
   variable: "--font-sans",
   display: "swap",
 });
 
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "Taper — Standing Orders",
+  title: "Taper — Event-Aware Perp Protection",
   description:
-    "Non-custodial event-aware perp risk sleeve bridging Drift v2 Perps, PREDICT Spark Gaussian pm-AMM markets, and OrbitFlare WebSockets.",
+    "Non-custodial Solana perp risk terminal bridging Drift Protocol v2, PREDICT Spark Gaussian pm-AMM markets, and OrbitFlare WebSockets.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${newsreader.variable} ${sourceSans.variable}`}>
-      <body className="min-h-screen bg-[#F5EFE6] text-[#211B18] antialiased">
+    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable} dark`}>
+      <body className="min-h-screen bg-[#0B0D10] text-[#F3F5F7] antialiased selection:bg-[#00C805]/25 selection:text-[#F3F5F7]">
         <WalletContextProvider>{children}</WalletContextProvider>
       </body>
     </html>
