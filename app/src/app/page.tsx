@@ -1643,7 +1643,7 @@ export default function TaperTerminalPage() {
                         <span className="text-[#EAECEF] font-medium">
                           On-Chain Devnet Attack-Rejection Matrix (5/5 Blocked On-Chain)
                         </span>
-                        <span className="text-[#0ECB81]">Run `pnpm verify` (16/16 PASS)</span>
+                        <span className="text-[#0ECB81]">pnpm verify · 16/16 PASS</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {[
@@ -2078,7 +2078,7 @@ export default function TaperTerminalPage() {
                   ))}
                 </div>
                 <div className="text-[11px] text-[#687282]">
-                  Bundles Drift delegate + 3 Policy PDAs (`tranche_id = 0,1,2`) weighted by PREDICT pm-AMM depth.
+                  Bundles Drift delegate + 3 Policy PDAs (tranches 0, 1, 2) weighted by PREDICT pm-AMM depth.
                 </div>
               </div>
             ) : (
@@ -2122,59 +2122,100 @@ export default function TaperTerminalPage() {
               </div>
             )}
 
-            {/* Trader-Exact Order Summary (True Cut Notional + Dual Depth Gate + Tab-Accurate Risk) */}
+            {/* Trader-Exact Order Summary (Accurate per Protect | Ladder 3x | Hedge tab) */}
             <div className="pt-2 border-t border-[#1E232D] space-y-1 text-[12px] font-mono-num">
-              <div className="flex justify-between">
-                <span className="text-[#848E9C] font-sans">Reduce Notional</span>
-                <span className="text-[#EAECEF]">
-                  {reduceSign}
-                  {ticketCutBase} {assetTicker} ({fmtUsd(cutNotionalUsd)})
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#848E9C] font-sans">Position After</span>
-                <span className="text-[#EAECEF]">
-                  {selectedRule.side === "Long" ? "+" : "-"}
-                  {selectedRule.baseSize} → {selectedRule.side === "Long" ? "+" : "-"}
-                  {remainingBaseAfterCut} {assetTicker}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#848E9C] font-sans">Liq. Price Shield</span>
-                <span className="text-[#0ECB81]">
-                  ${fmtPrice(selectedRule.liqPrice)} → ${fmtPrice(liqShield.liqPriceAfter)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#848E9C] font-sans">Depth Now / @{ticketTriggerPct}%</span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ backgroundColor: triggerDepthPasses ? "#0ECB81" : "#F6465D" }}
-                  />
-                  <span className={triggerDepthPasses ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                    ${breakdown.currentDepthUsdg.toFixed(0)} → ${estDepthAtTriggerUsdg.toFixed(0)}{" "}
-                    <span className="text-[#687282]">(≥${ticketMinDepth})</span>
-                  </span>
-                </span>
-              </div>
-              {ticketTab === "protect" ? (
-                <div className="flex justify-between">
-                  <span className="text-[#848E9C] font-sans">
-                    Est. Shock P&L (-{Math.round(selectedRule.adverseMovePct * 100)}%, {remainingBaseAfterCut} {assetTicker})
-                  </span>
-                  <span className="text-[#F6465D]">-{fmtUsd(postCutShockUsd)}</span>
-                </div>
+              {ticketTab === "ladder" ? (
+                <>
+                  {(() => {
+                    const totCut = Number(gaussianLadder.reduce((s, r) => s + r.cutBase, 0).toFixed(2));
+                    const remLadder = Math.max(0, Number((selectedRule.baseSize - totCut).toFixed(2)));
+                    const finalLiq = gaussianLadder[gaussianLadder.length - 1]?.liqAfter ?? selectedRule.liqPrice;
+                    return (
+                      <>
+                        <div className="flex justify-between">
+                          <span className="text-[#848E9C] font-sans">Total Ladder Cut</span>
+                          <span className="text-[#EAECEF]">
+                            {reduceSign}
+                            {totCut} {assetTicker} ({fmtUsd(totCut * activeMark)})
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#848E9C] font-sans">Position After T3</span>
+                          <span className="text-[#EAECEF]">
+                            {selectedRule.side === "Long" ? "+" : "-"}
+                            {selectedRule.baseSize} → {selectedRule.side === "Long" ? "+" : "-"}
+                            {remLadder} {assetTicker}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#848E9C] font-sans">Final Liq. Shield</span>
+                          <span className="text-[#0ECB81]">
+                            ${fmtPrice(selectedRule.liqPrice)} → ${fmtPrice(finalLiq)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#848E9C] font-sans">Bundle Scope</span>
+                          <span className="text-[#EAECEF]">1 Tx · 4 Ix (Delegate + 3 PDAs)</span>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </>
               ) : (
-                <div className="flex justify-between">
-                  <span className="text-[#848E9C] font-sans">
-                    Net Shock P&L ({remainingBaseAfterCut} {assetTicker} w/ YES)
-                  </span>
-                  <span className="text-[#F6465D]">
-                    -{fmtUsd(Math.max(0, postCutShockUsd - hedgeNetPayoutUsd))}{" "}
-                    <span className="text-[#60A5FA]">(+{fmtUsd(hedgeNetPayoutUsd)})</span>
-                  </span>
-                </div>
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-[#848E9C] font-sans">Reduce Notional</span>
+                    <span className="text-[#EAECEF]">
+                      {reduceSign}
+                      {ticketCutBase} {assetTicker} ({fmtUsd(cutNotionalUsd)})
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#848E9C] font-sans">Position After</span>
+                    <span className="text-[#EAECEF]">
+                      {selectedRule.side === "Long" ? "+" : "-"}
+                      {selectedRule.baseSize} → {selectedRule.side === "Long" ? "+" : "-"}
+                      {remainingBaseAfterCut} {assetTicker}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#848E9C] font-sans">Liq. Price Shield</span>
+                    <span className="text-[#0ECB81]">
+                      ${fmtPrice(selectedRule.liqPrice)} → ${fmtPrice(liqShield.liqPriceAfter)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#848E9C] font-sans">Depth Now / @{ticketTriggerPct}%</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full"
+                        style={{ backgroundColor: triggerDepthPasses ? "#0ECB81" : "#F6465D" }}
+                      />
+                      <span className={triggerDepthPasses ? "text-[#0ECB81]" : "text-[#F6465D]"}>
+                        ${breakdown.currentDepthUsdg.toFixed(0)} → ${estDepthAtTriggerUsdg.toFixed(0)}{" "}
+                        <span className="text-[#687282]">(≥${ticketMinDepth})</span>
+                      </span>
+                    </span>
+                  </div>
+                  {ticketTab === "protect" ? (
+                    <div className="flex justify-between">
+                      <span className="text-[#848E9C] font-sans">
+                        Est. Shock P&L (-{Math.round(selectedRule.adverseMovePct * 100)}%, {remainingBaseAfterCut} {assetTicker})
+                      </span>
+                      <span className="text-[#F6465D]">-{fmtUsd(postCutShockUsd)}</span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between">
+                      <span className="text-[#848E9C] font-sans">
+                        Net Shock P&L ({remainingBaseAfterCut} {assetTicker} w/ YES)
+                      </span>
+                      <span className="text-[#F6465D]">
+                        -{fmtUsd(Math.max(0, postCutShockUsd - hedgeNetPayoutUsd))}{" "}
+                        <span className="text-[#60A5FA]">(+{fmtUsd(hedgeNetPayoutUsd)})</span>
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
