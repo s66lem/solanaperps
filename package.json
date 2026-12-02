@@ -1,0 +1,37 @@
+{
+  "name": "solanaperps",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SolanaPerps — Event-Aware Perp Sleeve (Drift v2 + PREDICT pm-AMM + OrbitFlare)",
+  "scripts": {
+    "test:anchor": "ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts",
+    "probe:devnet": "node scripts/probe-devnet.mjs",
+    "bench:orbitflare": "node scripts/benchmark-orbitflare.mjs",
+    "e2e:pmamm": "ts-node --transpile-only scripts/e2e-real-pmamm.ts",
+    "e2e:production": "ts-node --transpile-only scripts/e2e-real-drift-production.ts"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "^0.31.1",
+    "@solana/spl-token": "^0.4.13",
+    "@solana/web3.js": "^1.98.0",
+    "bn.js": "^5.2.1"
+  },
+  "devDependencies": {
+    "@types/bn.js": "^5.1.6",
+    "@types/chai": "^5.2.1",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.15.0",
+    "chai": "^5.2.0",
+    "mocha": "^11.1.0",
+    "ts-mocha": "^10.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.8.3"
+  },
+  "pnpm": {
+    "ignoredBuiltDependencies": [
+      "bigint-buffer",
+      "bufferutil",
+      "utf-8-validate"
+    ]
+  }
+}

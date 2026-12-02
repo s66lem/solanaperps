@@ -1,0 +1,48 @@
+use anchor_lang::prelude::*;
+
+pub mod constants;
+pub mod drift;
+pub mod errors;
+pub mod instructions;
+pub mod pm_amm;
+pub mod state;
+
+use instructions::*;
+
+declare_id!("EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc");
+
+#[program]
+pub mod policy_guardian {
+    use super::*;
+
+    /// Register a bounded, single-fire protection policy tranche for a Drift subaccount + perp market,
+    /// bound to an on-chain PREDICT pm-AMM pool with non-zero probability, collateral, and Gaussian depth gates.
+    pub fn register_policy(
+        ctx: Context<RegisterPolicy>,
+        args: RegisterPolicyArgs,
+    ) -> Result<()> {
+        instructions::register_policy::handler(ctx, args)
+    }
+
+    /// Two-phase anti-flash-loan arming step: verifies live PREDICT pm-AMM odds + Gaussian depth
+    /// and stamps `armed_slot` so single-tx reserve manipulation cannot fire `execute_protection`.
+    pub fn arm_protection(ctx: Context<ArmProtection>) -> Result<()> {
+        instructions::arm_protection::handler(ctx)
+    }
+
+    /// Execute delegated reduce-only exposure reduction on Drift after re-verifying on-chain
+    /// PREDICT pm-AMM probability, Gaussian quote depth V(P), dynamic liquidity clock, and on-chain
+    /// Drift PerpMarket oracle slippage cap; asserts exposure strictly decreased and consumes policy atomically.
+    pub fn execute_protection<'info>(
+        ctx: Context<'_, '_, '_, 'info, ExecuteProtection<'info>>,
+        args: ExecuteProtectionArgs,
+    ) -> Result<()> {
+        instructions::execute_protection::handler(ctx, args)
+    }
+
+    /// Single-transaction user revoke: disables and closes the policy PDA, returning rent to owner.
+    /// Pair in the same tx with Drift `update_user_delegate(sub_account_id, Pubkey::default())`.
+    pub fn revoke_policy(ctx: Context<RevokePolicy>) -> Result<()> {
+        instructions::revoke_policy::handler(ctx)
+    }
+}

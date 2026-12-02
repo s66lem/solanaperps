@@ -1,0 +1,279 @@
+import { evaluatePoolQuote, PmAmmPoolAccount, PmAmmQuote } from "./pmAmmMath.js";
+
+export type TriggerDirection = "AboveOrEqual" | "BelowOrEqual";
+
+export interface WatchedPolicyConfig {
+  policyKey: string;
+  perpMarketIndex: number;
+  trancheId?: number;
+  triggerDirection: TriggerDirection;
+  triggerProbBps: number;
+  minPoolCollateralRaw: bigint;
+  minExecutableDepthRaw: bigint;
+  /** Optional Leaf Drop liquidity decay gate (0 = disabled; e.g. 7500 => L_eff / L_0 <= 75%) */
+  maxLiqRatioBps?: number;
+  /** Anti-flash-loan two-phase delay slots (0 = immediate execution) */
+  minArmSlots?: number;
+  /** Slot recorded by `arm_protection` (0 = not yet armed) */
+  armedSlot?: number;
+  maxReduceBase: bigint;
+  maxSlippageBps: number;
+  minExecPrice: bigint;
+  maxExecPrice: bigint;
+  expiryTs: number;
+  active: boolean;
+  executed: boolean;
+}
+
+export interface LiveMarketSnapshot {
+  pool: PmAmmPoolAccount;
+  yesReserveRaw: bigint;
+  noReserveRaw: bigint;
+  perpBaseAssetAmount: bigint;
+  oraclePriceRaw: bigint;
+  currentSlot?: number;
+  feedUpdatedAtMs: number;
+  nowMs: number;
+}
+
+export type EvaluationDecision =
+  | {
+      shouldTrigger: false;
+      reason:
+        | "POLICY_INACTIVE"
+        | "POLICY_EXPIRED"
+        | "POOL_MATURED"
+        | "NO_OPEN_POSITION"
+        | "STALE_FEED"
+        | "THIN_COLLATERAL"
+        | "THIN_EXECUTABLE_DEPTH"
+        | "LIQUIDITY_DECAY_NOT_REACHED"
+        | "THRESHOLD_NOT_CROSSED"
+        | "ALREADY_IN_FLIGHT_OR_EXECUTED";
+      quote?: PmAmmQuote;
+    }
+  | {
+      shouldTrigger: true;
+      quote: PmAmmQuote;
+      requestedReduceBase: bigint;
+      limitPrice: bigint;
+    };
+
+export interface ExecutionTelemetry {
+  policyKey: string;
+  signature: string;
+  detectedAtMs: number;
+  reverifiedAtMs: number;
+  submittedAtMs: number;
+  confirmedAtMs: number;
+  totalLatencyMs: number;
+  observedProbBps: number;
+  executableDepthUsdg: number;
+  reducedBase: bigint;
+}
+
+export interface KeeperExecutorDeps {
+  maxFeedStalenessMs: number;
+  /** Authoritative HTTP re-fetch right before signing & submitting */
+  refetchAuthoritativeState: (policyKey: string) => Promise<{
+    policy: WatchedPolicyConfig;
+    snapshot: LiveMarketSnapshot;
+  }>;
+  /** Optional Phase-1 `arm_protection` submitter when `minArmSlots > 0` */
+  submitArmProtection?: (args: {
+    policy: WatchedPolicyConfig;
+  }) => Promise<{ signature: string; armedSlot: number }>;
+  /** Submits signed `execute_protection(limit_price)` tx and returns confirmed signature */
+  submitExecuteProtection: (args: {
+    policy: WatchedPolicyConfig;
+    requestedReduceBase: bigint;
+    limitPrice: bigint;
+  }) => Promise<{ signature: string; confirmedAtMs: number }>;
+}
+
+/** Pure fail-closed trigger evaluator matching on-chain Policy Guardian PDA invariants. */
+export function evaluateTrigger(
+  policy: WatchedPolicyConfig,
+  snapshot: LiveMarketSnapshot,
+  maxFeedStalenessMs: number
+): EvaluationDecision {
+  if (!policy.active || policy.executed) {
+    return { shouldTrigger: false, reason: "POLICY_INACTIVE" };
+  }
+
+  const nowSec = Math.floor(snapshot.nowMs / 1000);
+  if (policy.expiryTs > 0 && nowSec > policy.expiryTs) {
+    return { shouldTrigger: false, reason: "POLICY_EXPIRED" };
+  }
+
+  // M3: reject matured pm-AMM pools for both static and dynamic pools
+  if (snapshot.pool.maturityTime > 0 && nowSec >= snapshot.pool.maturityTime) {
+    return { shouldTrigger: false, reason: "POOL_MATURED" };
+  }
+
+  if (snapshot.nowMs - snapshot.feedUpdatedAtMs > maxFeedStalenessMs) {
+    return { shouldTrigger: false, reason: "STALE_FEED" };
+  }
+
+  if (snapshot.perpBaseAssetAmount === 0n) {
+    return { shouldTrigger: false, reason: "NO_OPEN_POSITION" };
+  }
+
+  const quote = evaluatePoolQuote(
+    snapshot.pool,
+    snapshot.yesReserveRaw,
+    snapshot.noReserveRaw,
+    nowSec
+  );
+
+  if (quote.totalCollateralRaw < policy.minPoolCollateralRaw) {
+    return { shouldTrigger: false, reason: "THIN_COLLATERAL", quote };
+  }
+
+  if (quote.executableDepthRaw < policy.minExecutableDepthRaw) {
+    return { shouldTrigger: false, reason: "THIN_EXECUTABLE_DEPTH", quote };
+  }
+
+  // Leaf Drop dynamic pool liquidity-decay clock gate: L_eff / L_0 <= maxLiqRatioBps
+  const maxLiqRatioBps = policy.maxLiqRatioBps ?? 0;
+  if (maxLiqRatioBps > 0 && snapshot.pool.initialLiquidity > 0n) {
+    const initUsdg = Number(snapshot.pool.initialLiquidity) / 1e18;
+    const ratioBps = initUsdg > 0 ? Math.floor((quote.effectiveLiquidityUsdg / initUsdg) * 10_000) : 10_000;
+    if (ratioBps > maxLiqRatioBps) {
+      return { shouldTrigger: false, reason: "LIQUIDITY_DECAY_NOT_REACHED", quote };
+    }
+  }
+
+  const crossed =
+    policy.triggerDirection === "AboveOrEqual"
+      ? quote.probBps >= policy.triggerProbBps
+      : quote.probBps <= policy.triggerProbBps;
+
+  if (!crossed) {
+    return { shouldTrigger: false, reason: "THRESHOLD_NOT_CROSSED", quote };
+  }
+
+  const absPos =
+    snapshot.perpBaseAssetAmount >= 0n
+      ? snapshot.perpBaseAssetAmount
+      : -snapshot.perpBaseAssetAmount;
+  const requestedReduceBase = absPos < policy.maxReduceBase ? absPos : policy.maxReduceBase;
+
+  // Compute bounded IOC limit price strictly inside maxSlippageBps and hard min/max bounds
+  const isLong = snapshot.perpBaseAssetAmount > 0n;
+  const slippageFactor = isLong
+    ? BigInt(10_000 - policy.maxSlippageBps)
+    : BigInt(10_000 + policy.maxSlippageBps);
+  let limitPrice = (snapshot.oraclePriceRaw * slippageFactor) / 10_000n;
+  if (isLong && policy.minExecPrice > 0n && limitPrice < policy.minExecPrice) {
+    limitPrice = policy.minExecPrice;
+  }
+  if (!isLong && policy.maxExecPrice > 0n && limitPrice > policy.maxExecPrice) {
+    limitPrice = policy.maxExecPrice;
+  }
+
+  return {
+    shouldTrigger: true,
+    quote,
+    requestedReduceBase,
+    limitPrice,
+  };
+}
+
+/**
+ * Idempotent trigger coordinator with pre-submit HTTP state re-verification,
+ * two-phase `arm_protection` -> `min_arm_slots` delay enforcement, and latency telemetry.
+ */
+export class ProtectionKeeperEngine {
+  private readonly inFlight = new Set<string>();
+  private readonly completed = new Set<string>();
+  public readonly telemetryLog: ExecutionTelemetry[] = [];
+
+  constructor(private readonly deps: KeeperExecutorDeps) {}
+
+  async handleCandidateTick(
+    policy: WatchedPolicyConfig,
+    wsSnapshot: LiveMarketSnapshot
+  ): Promise<{
+    executed: boolean;
+    armed?: boolean;
+    armSignature?: string;
+    reason?: string;
+    telemetry?: ExecutionTelemetry;
+  }> {
+    const detectedAtMs = Date.now();
+
+    if (this.inFlight.has(policy.policyKey) || this.completed.has(policy.policyKey)) {
+      return { executed: false, reason: "ALREADY_IN_FLIGHT_OR_EXECUTED" };
+    }
+
+    // Fast-path check on WS snapshot
+    const preCheck = evaluateTrigger(policy, wsSnapshot, this.deps.maxFeedStalenessMs);
+    if (!preCheck.shouldTrigger) {
+      return { executed: false, reason: preCheck.reason };
+    }
+
+    this.inFlight.add(policy.policyKey);
+    try {
+      // Mandatory pre-submit authoritative HTTP state re-verification
+      const fresh = await this.deps.refetchAuthoritativeState(policy.policyKey);
+      const reverifiedAtMs = Date.now();
+
+      const freshCheck = evaluateTrigger(
+        fresh.policy,
+        fresh.snapshot,
+        this.deps.maxFeedStalenessMs
+      );
+      if (!freshCheck.shouldTrigger) {
+        return { executed: false, reason: `PRE_SUBMIT_ABORT:${freshCheck.reason}` };
+      }
+
+      // H1: Two-phase anti-manipulation arming slot delay
+      const minArmSlots = fresh.policy.minArmSlots ?? 0;
+      const armedSlot = fresh.policy.armedSlot ?? 0;
+      const currentSlot = fresh.snapshot.currentSlot ?? 0;
+      if (minArmSlots > 0) {
+        if (armedSlot === 0) {
+          if (!this.deps.submitArmProtection) {
+            return { executed: false, reason: "MISSING_ARM_SUBMITTER" };
+          }
+          const armRes = await this.deps.submitArmProtection({ policy: fresh.policy });
+          return {
+            executed: false,
+            armed: true,
+            armSignature: armRes.signature,
+            reason: "ARMED_WAITING_DELAY",
+          };
+        }
+        if (currentSlot < armedSlot + minArmSlots) {
+          return { executed: false, reason: "ARM_DELAY_PENDING" };
+        }
+      }
+
+      const submittedAtMs = Date.now();
+      const res = await this.deps.submitExecuteProtection({
+        policy: fresh.policy,
+        requestedReduceBase: freshCheck.requestedReduceBase,
+        limitPrice: freshCheck.limitPrice,
+      });
+
+      this.completed.add(policy.policyKey);
+      const telemetry: ExecutionTelemetry = {
+        policyKey: policy.policyKey,
+        signature: res.signature,
+        detectedAtMs,
+        reverifiedAtMs,
+        submittedAtMs,
+        confirmedAtMs: res.confirmedAtMs,
+        totalLatencyMs: Math.max(0, res.confirmedAtMs - detectedAtMs),
+        observedProbBps: freshCheck.quote.probBps,
+        executableDepthUsdg: Number(freshCheck.quote.executableDepthUsdg.toFixed(2)),
+        reducedBase: freshCheck.requestedReduceBase,
+      };
+      this.telemetryLog.push(telemetry);
+      return { executed: true, telemetry };
+    } finally {
+      this.inFlight.delete(policy.policyKey);
+    }
+  }
+}

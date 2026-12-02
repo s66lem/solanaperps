@@ -1,0 +1,23 @@
+[package]
+name = "policy-guardian"
+version = "0.1.0"
+description = "Non-custodial Event-Aware Perp Sleeve Policy Guardian PDA for Drift v2 + PREDICT pm-AMM"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "policy_guardian"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+# Allows testing against a local mock Drift/pm-AMM program ID when real programs are not loaded.
+# Disabled in all default/devnet/mainnet builds.
+custom-program-ids = []
+
+[dependencies]
+anchor-lang = { version = "0.31.1", features = ["init-if-needed"] }

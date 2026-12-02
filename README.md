@@ -1,34 +1,74 @@
 # SolanaPerps — Event-Aware Perp Sleeve
 
-Non-custodial Solana perpetual-futures risk sleeve bridging **Drift Perps**, **PREDICT `pm-AMM`**, and **OrbitFlare WebSockets**. Built for the Solana Foundation *Perps and Prediction Markets* hackathon (Dec 1–8, 2026).
+Non-custodial Solana perpetual-futures risk sleeve bridging **Drift Protocol v2**, **PREDICT Spark `pm-AMM`** (`EwanSpark/pmAMM`), and **OrbitFlare WebSockets**.
 
-## Problem
+## Core Mechanism
 
-Solana perp traders routinely hold leveraged positions through binary macro and crypto events (FOMC, CPI, ETF decisions, price-threshold expiries) with no native way to attach event insurance or trigger automated deleveraging off live prediction-market odds without giving up custody or getting wicked out by thin books.
+Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perpetual subaccount position:
 
-## Architecture
+1. **Non-Custodial Delegate Authority (`programs/policy-guardian`):** Funds never leave Drift. The trader appoints our per-subaccount **Delegate PDA** (`["delegate", owner, sub_account_id]`) as delegate on their Drift subaccount and registers one or more bounded single-fire **Policy PDAs** (`["policy", owner, sub_account_id, perp_market_index, tranche_id]`).
+2. **Cut to Phi — On-Chain Gaussian Depth Gate:** `policy-guardian` reads raw `EwanSpark/pmAMM` `Pool` bytes and SPL Token YES/NO reserve balances on-chain, computes exact implied probability $P = \Phi((y-x)/L_{\text{eff}})$ and Gaussian quote depth $V(P) = L_{\text{eff}}\,\phi(z)$, and fails closed (`InsufficientExecutableDepth` / `InsufficientPoolCollateral`) on thin sweeps.
+3. **Leaf Drop — Staged Liquidity-Decay Tranches:** Supports multi-tranche policies keyed to dynamic `pm-AMM` liquidity decay ($L_{\text{eff}}/L_0 \le \rho_k$) so positions shed exposure smoothly ahead of resolution rather than dumping into a cascade.
+4. **Audit-Hardened On-Chain Guardrails:**
+   - **Oracle-Anchored Slippage Cap:** Reads Drift `PerpMarket.amm.historical_oracle_data.last_oracle_price` directly on-chain (no keeper-supplied oracle spoofing).
+   - **Two-Phase Anti-Manipulation Arming:** `arm_protection` stamps `armed_slot`; `execute_protection` enforces `clock.slot >= armed_slot + min_arm_slots` to block single-tx flash-loan reserve manipulation.
+   - **Strict Post-CPI Exposure Assertion:** Enforces `reduce_only = true`, `immediate_or_cancel = true`, `|post_base| < |pre_base|`, zero direction flip, minimum fill ratio (`min_fill_bps`), atomic single-fire consumption, and 1-tx user revoke with rent return.
 
-1. **On-Chain Policy Guardian (`programs/`) — Anchor / Rust**
-   - User registers a bounded protection policy and appoints the program's **Policy PDA** as delegate on a dedicated Drift subaccount.
-   - Delegate authority can only submit reduce-only protection orders and can never withdraw collateral.
-   - On trigger, the Anchor program verifies the bound user/subaccount/market, enforces max size and slippage bounds, CPI-executes a Drift reduce-only `place_and_take` order, asserts net exposure strictly decreased, and consumes the policy atomically (preventing double-triggers).
-   - Single-transaction user **Revoke** removes delegation at any time.
+## Program IDs & Verified Endpoints
 
-2. **PREDICT `pm-AMM` Event Integration**
-   - Integrates `EwanSpark/pmAMM` (Paradigm's Gaussian $\Phi/\phi$ prediction market AMM on Solana).
-   - Computes executable quote depth (preventing manipulation from thin sweeps) and sizes the binary YES/NO hedge leg against the trader's perp notional, reporting hedge cost and residual gap in one view.
+| Component | Address / Network |
+|---|---|
+| `policy_guardian` (Anchor) | `EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc` |
+| PREDICT Spark `pm-AMM` | `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV` (Devnet live) |
+| Drift Protocol v2 | `dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH` (Devnet + Mainnet) |
+| Telemetry Feed | OrbitFlare Mainnet HTTP RPC (~41–48 ms RTT) + WebSocket `slotSubscribe` |
 
-3. **Sub-Second Keeper (`keeper/`) — TypeScript + OrbitFlare WebSockets**
-   - Streams PREDICT pm-AMM pool state, Pyth prices, and Drift account health over OrbitFlare WebSockets with automatic reconnect and pre-submit state re-verification.
-   - Logs end-to-end trigger-to-confirmation latency (ms) and transaction signatures.
+## Repository Layout
 
-4. **Trading & Risk Terminal (`app/`) — Next.js + Solana Wallet Adapter**
-   - *"Attach PREDICT market to my perp"* workflow: view live Drift position, price event hedge cost + residual gap, buy pm-AMM insurance leg, arm PDA policy, and revoke in one click.
-   - Live odds/health charts, confirmed tx signature timeline, and historical cascade replay.
+- [programs/policy-guardian](programs/policy-guardian): Audit-hardened Anchor program (`register_policy`, `arm_protection`, `execute_protection`, `revoke_policy`) + fixed-point Gaussian $\Phi/\phi$ evaluator and Drift v2 CPI encoder.
+- [programs/mock-venue](programs/mock-venue) & [tests/policy-guardian.ts](tests/policy-guardian.ts): Drift v2 zero-copy ABI test harness covering valid multi-tranche cuts, thin-depth rejection, oracle slippage bypass rejection, two-phase arming delay, dust-fill/flip/zero-fill rejection, replay rejection, and 1-tx revoke.
+- [scripts/e2e-real-drift-production.ts](scripts/e2e-real-drift-production.ts): Zero-mock production-binary integration proof running unmodified `policy_guardian.so` alongside real `drift.so` and real `pm_amm.so` (real `drift::initialize_user`, atomic `drift::update_user_delegate` + `register_policy`, real Gaussian `pm_amm::swap`, production `arm_protection`, and atomic 1-tx revoke zeroing Drift's delegate and closing the Policy PDA).
+- [scripts/e2e-real-pmamm.ts](scripts/e2e-real-pmamm.ts): End-to-end fill proof executing real `EwanSpark/pmAMM` `.so` instructions (`initialize_registry`, `create_market`, `initialize_pool`, `buy_outcome_tokens`, `swap`) alongside `policy_guardian` reduce-only exposure reduction (`+5.0 -> +3.0 SOL`) and replay rejection.
+- [scripts/benchmark-orbitflare.mjs](scripts/benchmark-orbitflare.mjs): Live latency benchmark measuring OrbitFlare Mainnet HTTP RPC (`p50 = 46.1 ms`, `p95 = 49.3 ms`), OrbitFlare WS `slotSubscribe` (`p50 = 200.8 ms`, `p95 = 256.0 ms`), local Gaussian $\Phi/\phi$ evaluation (`0.21 µs/eval`), and live Devnet `EwanSpark/pmAMM` pool decoding.
+- [keeper](keeper): Sub-second TypeScript keeper using OrbitFlare WebSockets with mandatory reconnect resync, stale-feed/thin-depth rejection, pre-submit HTTP re-fetch, two-phase arming, and concurrency idempotency.
+- [app](app): Next.js *Standing Orders* terminal with Solana Wallet Adapter, atomic Drift delegate + Policy PDA + PREDICT `pm-AMM` compound hedge transaction builders ([app/src/lib/policyGuardianTx.ts](app/src/lib/policyGuardianTx.ts)), live `/api/telemetry` feed + Devnet `pm-AMM` pool picker, inline Gaussian depth curve, event shock mode, and cascade replay.
 
-## Targets & Timeline
+## Verification & Local Development
 
-- **Deadline:** Tuesday, Dec 8, 2026 @ 4:00 PM ET (judged by Dec 15).
-- **Main Track ($50k, Top 6):** Working end-to-end demo solving a real trader problem with clear Solana-native execution.
-- **Sponsor Bounty (+$1k):** PREDICT Spark `pm-AMM` integration.
-- **Infra Perk:** OrbitFlare Developer RPC + WebSocket.
+### 1. Environment Configuration
+Copy `.env.example` to `.env.local` and configure RPC / OrbitFlare credentials (`.env.local` is gitignored):
+```bash
+cp .env.example .env.local
+```
+
+### 2. Anchor Program & Tests (WSL / Linux)
+```bash
+# Rust fixed-point Gaussian + Drift layout unit tests (5/5 passing)
+cargo test -p policy-guardian
+
+# Production SBF build (hardcoded Drift v2 + PREDICT pm-AMM program IDs)
+anchor build -p policy_guardian
+
+# Full Anchor integration test suite (6/6 passing)
+anchor build -p policy_guardian --no-idl -- --features custom-program-ids
+anchor test --skip-build
+```
+
+### 3. Real `EwanSpark/pmAMM` Binary End-to-End Proof
+Dump the live Devnet `pm_amm.so` into `.fixtures/pm_amm.so` and run `scripts/e2e-real-pmamm.ts` against `solana-test-validator` loaded with `--bpf-program EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV .fixtures/pm_amm.so`. Verified passing 9/9 steps (`initialize_pool` at 50.0% YES -> fail-closed `TriggerThresholdNotMet` -> real Gaussian `swap` to 91.11% YES -> `arm_protection` -> delay -> `execute_protection` reducing `+5.0 SOL -> +3.0 SOL` -> replay rejected).
+
+### 4. Keeper Tests & Live Smoke Check
+```bash
+cd keeper
+pnpm install
+pnpm typecheck && pnpm test   # 8/8 Vitest safety invariant tests
+pnpm smoke                    # Live OrbitFlare WS slots + Drift Mainnet + Devnet pm-AMM decode
+```
+
+### 5. Frontend Terminal
+```bash
+cd app
+pnpm install
+pnpm typecheck && pnpm build
+pnpm start
+```

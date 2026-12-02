@@ -1,0 +1,21 @@
+[package]
+name = "mock-venue"
+version = "0.1.0"
+description = "Local-validator test harness mirroring exact Drift v2 User/CPI and PREDICT pm-AMM Pool binary layouts"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "mock_venue"
+
+[features]
+default = []
+cpi = ["no-entrypoint"]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+idl-build = ["anchor-lang/idl-build"]
+custom-program-ids = []
+
+[dependencies]
+anchor-lang = "0.31.1"

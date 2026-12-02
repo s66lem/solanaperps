@@ -10,6 +10,7 @@ id.json
 target/
 .anchor/
 test-ledger/
+.fixtures/
 **/*.rs.bk
 
 # Node / Next.js

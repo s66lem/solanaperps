@@ -1,0 +1,80 @@
+@import "tailwindcss";
+
+:root {
+  --bone: #F5EFE6;
+  --bone-hover: #EDE4D8;
+  --bone-drawer: #EFE7DB;
+  --ink: #211B18;
+  --ink-secondary: #534842;
+  --ink-muted: #6C5F58;
+  --hairline: rgba(33, 27, 24, 0.14);
+  --hairline-strong: rgba(33, 27, 24, 0.34);
+  --oxblood: #841F2B;
+  --oxblood-hover: #6D1822;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bone);
+  color: var(--ink);
+  font-family: var(--font-sans), "Source Sans 3", -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "tnum" 1;
+  scrollbar-color: rgba(33, 27, 24, 0.34) var(--bone);
+  scrollbar-width: thin;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bone);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(33, 27, 24, 0.28);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(33, 27, 24, 0.48);
+}
+
+.font-serif-display {
+  font-family: var(--font-serif), "Newsreader", Georgia, serif;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Override wallet-adapter button cleanly to match bone/ink/oxblood flat editorial physics */
+.wallet-adapter-button {
+  background-color: transparent !important;
+  color: var(--ink) !important;
+  border: 1px solid var(--hairline-strong) !important;
+  border-radius: 0 !important;
+  height: 32px !important;
+  padding: 0 12px !important;
+  font-family: var(--font-sans), "Source Sans 3", sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  box-shadow: none !important;
+}
+
+.wallet-adapter-button:hover {
+  background-color: var(--bone-hover) !important;
+  border-color: var(--ink) !important;
+}
+
+input[type="range"] {
+  accent-color: var(--oxblood);
+}
