@@ -19,9 +19,9 @@ const sourceSans = Source_Sans_3({
 });
 
 export const metadata: Metadata = {
-  title: "SolanaPerps — Standing Orders",
+  title: "Taper — Standing Orders",
   description:
-    "Non-custodial Event-Aware Perp Sleeve bridging Drift v2 Perps, PREDICT Spark Gaussian pm-AMM markets, and OrbitFlare WebSockets.",
+    "Non-custodial event-aware perp risk sleeve bridging Drift v2 Perps, PREDICT Spark Gaussian pm-AMM markets, and OrbitFlare WebSockets.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

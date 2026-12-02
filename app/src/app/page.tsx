@@ -721,10 +721,10 @@ export default function StandingOrdersPage() {
         <div className="flex items-center justify-between gap-3 min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-baseline gap-x-3 gap-y-0.5 min-w-0">
             <h1 className="font-serif-display text-[25px] sm:text-[28px] leading-none font-medium tracking-[-0.015em]">
-              SolanaPerps
+              Taper
             </h1>
             <span className="text-[12.5px] sm:text-[13px] text-[#534842] truncate">
-              Standing orders · Drift v2 + PREDICT pm-AMM
+              Event-aware standing orders · Drift v2 + PREDICT pm-AMM
             </span>
           </div>
           <div className="shrink-0 lg:hidden">

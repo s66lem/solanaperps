@@ -1,23 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0B0F1A"/>
-      <stop offset="100%" stop-color="#131B2E"/>
-    </linearGradient>
-    <linearGradient id="sol" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#9945FF"/>
-      <stop offset="50%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#14F195"/>
-    </linearGradient>
-    <linearGradient id="shieldFill" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#9945FF" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#14F195" stop-opacity="0.12"/>
-    </linearGradient>
+    <pattern id="ox" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <line x1="0" y1="0" x2="0" y2="8" stroke="#841F2B" stroke-width="2.2" stroke-opacity="0.78"/>
+    </pattern>
   </defs>
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="url(#sol)" stroke-width="3"/>
-  <path d="M64 20 L100 34 V63 C100 86 84 102 64 110 C44 102 28 86 28 63 V34 Z" fill="url(#shieldFill)" stroke="url(#sol)" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M38 78 C48 78, 52 46, 64 46 C76 46, 80 78, 90 78" fill="none" stroke="#14F195" stroke-width="4.5" stroke-linecap="round"/>
-  <line x1="64" y1="36" x2="64" y2="88" stroke="#9945FF" stroke-width="3" stroke-linecap="round" stroke-dasharray="4 4"/>
-  <circle cx="64" cy="46" r="5.5" fill="#14F195" stroke="#0B0F1A" stroke-width="2"/>
-  <circle cx="81" cy="67" r="4.5" fill="#38BDF8" stroke="#0B0F1A" stroke-width="2"/>
+  <rect x="2" y="2" width="124" height="124" fill="#F5EFE6" stroke="#211B18" stroke-width="4"/>
+  <!-- Baseline -->
+  <line x1="16" y1="96" x2="112" y2="96" stroke="#211B18" stroke-opacity="0.28" stroke-width="2.5"/>
+  <!-- Hatched tapered tail right of cut line -->
+  <path d="M76 96 L76 47 C89 56 100 74 110 96 Z" fill="url(#ox)"/>
+  <!-- Espresso Gaussian bell curve -->
+  <path d="M18 96 C32 58 48 34 64 34 C80 34 96 58 110 96" fill="none" stroke="#211B18" stroke-width="5.5" stroke-linecap="square"/>
+  <!-- Oxblood trigger cut line -->
+  <line x1="76" y1="22" x2="76" y2="96" stroke="#841F2B" stroke-width="3.5" stroke-dasharray="5 4"/>
+  <!-- Live dot on curve -->
+  <circle cx="64" cy="34" r="6" fill="#211B18"/>
 </svg>

@@ -2,7 +2,7 @@
   "name": "solanaperps",
   "version": "0.1.0",
   "private": true,
-  "description": "SolanaPerps — Event-Aware Perp Sleeve (Drift v2 + PREDICT pm-AMM + OrbitFlare)",
+  "description": "Taper — Non-custodial Event-Aware Perp Sleeve (Drift v2 + PREDICT pm-AMM + OrbitFlare)",
   "scripts": {
     "test:anchor": "ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts",
     "probe:devnet": "node scripts/probe-devnet.mjs",

@@ -1,6 +1,6 @@
-# SolanaPerps — Event-Aware Perp Sleeve
+# Taper — Event-Aware Perp Sleeve
 
-Non-custodial Solana perpetual-futures risk sleeve bridging **Drift Protocol v2**, **PREDICT Spark `pm-AMM`** (`EwanSpark/pmAMM`), and **OrbitFlare WebSockets**.
+Non-custodial Solana perpetual-futures risk sleeve bridging **Drift Protocol v2**, **PREDICT Spark `pm-AMM`** (`EwanSpark/pmAMM`), and **OrbitFlare WebSockets**. Taper narrows leveraged perp exposure smoothly along live Gaussian prediction-market depth before binary event cascades hit.
 
 ## Core Mechanism
 
