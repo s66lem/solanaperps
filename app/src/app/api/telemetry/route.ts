@@ -76,22 +76,22 @@ export async function GET() {
 
   let slot = 0;
   let feedLatencyMs = 45;
-  let solPriceUsd = 83.95;
-  let btcPriceUsd = 67420;
-  let ethPriceUsd = 2045;
+  let solPriceUsd = 72.14;
+  let btcPriceUsd = 59751.82;
+  let ethPriceUsd = 1700.64;
   let orbitflareOk = false;
 
-  // Drift Mainnet PerpMarket PDAs: SOL (0), BTC (1), ETH (2)
-  const driftMarkets = [
-    "8UJgxaiQx5nTrdDgph5FiahMmzduuLTLf5WmsPegYA6W",
-    "2UZMvVTBQR9yWxrEdzEQzXWE61bUjqQ5VpJAGqVb3B19",
-    "25Eax9W8SA3wpCQFhJEGyHhQ2NDHEshZEDzyMNtthR8D",
+  // Live Solana Mainnet Pyth Pull Oracle V2 accounts (SOL/USD, BTC/USD, ETH/USD) read via OrbitFlare
+  const pythOracles = [
+    "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+    "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+    "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
   ];
 
   try {
     const [slotResp, acctResp] = await Promise.all([
       rpcCall(orbitflareUrl, "getSlot", [{ commitment: "confirmed" }]),
-      rpcCall(orbitflareUrl, "getMultipleAccounts", [driftMarkets, { encoding: "base64" }]),
+      rpcCall(orbitflareUrl, "getMultipleAccounts", [pythOracles, { encoding: "base64" }]),
     ]);
     if (typeof slotResp.result === "number") {
       slot = slotResp.result;
@@ -99,16 +99,18 @@ export async function GET() {
       orbitflareOk = true;
     }
     const vals = acctResp.result?.value || [];
-    const parsePrice = (entry: any, fallback: number) => {
+    const parsePythPrice = (entry: any, fallback: number) => {
       if (!entry?.data?.[0]) return fallback;
       const buf = Buffer.from(entry.data[0], "base64");
-      if (buf.length < 80) return fallback;
-      const p = Number(buf.readBigInt64LE(72)) / 1e6;
-      return p > 0 ? Number(p.toFixed(2)) : fallback;
+      if (buf.length < 96) return fallback;
+      const raw = Number(buf.readBigInt64LE(73));
+      const expo = buf.readInt32LE(89);
+      const p = raw * Math.pow(10, expo);
+      return Number.isFinite(p) && p > 0 ? Number(p.toFixed(2)) : fallback;
     };
-    solPriceUsd = parsePrice(vals[0], solPriceUsd);
-    btcPriceUsd = parsePrice(vals[1], btcPriceUsd);
-    ethPriceUsd = parsePrice(vals[2], ethPriceUsd);
+    solPriceUsd = parsePythPrice(vals[0], solPriceUsd);
+    btcPriceUsd = parsePythPrice(vals[1], btcPriceUsd);
+    ethPriceUsd = parsePythPrice(vals[2], ethPriceUsd);
   } catch {
     // Graceful fallback if RPC transiently fails
   }

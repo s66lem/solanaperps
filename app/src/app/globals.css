@@ -1,17 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #0B0D10;
-  --surface: #111419;
-  --surface-2: #181C23;
-  --border: #222730;
-  --border-strong: #2E3542;
-  --text: #F3F5F7;
-  --text-secondary: #8A94A6;
-  --text-muted: #5B6475;
-  --green: #00C805;
+  --bg: #0B0D11;
+  --surface: #0E1117;
+  --surface-2: #151922;
+  --border: #1E232D;
+  --border-strong: #2B3240;
+  --text: #EAECEF;
+  --text-secondary: #848E9C;
+  --text-muted: #5E6673;
+  --green: #0ECB81;
   --red: #F6465D;
-  --blue: #3B82F6;
+  --blue: #60A5FA;
 }
 
 * {
@@ -26,7 +26,7 @@ body {
   color: var(--text);
   font-family: var(--font-sans), "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
-  scrollbar-color: #2E3542 #0B0D10;
+  scrollbar-color: #2B3240 #0B0D11;
   scrollbar-width: thin;
 }
 
@@ -40,33 +40,32 @@ body {
 }
 
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0B0D10;
+  background: #0B0D11;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #252B36;
-  border-radius: 999px;
+  background: #232936;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #363F4E;
+  background: #363F50;
 }
 
-/* Clean dark SF fintech wallet-adapter button */
+/* Tight institutional dark wallet-adapter button matching Coinbase Advanced / Hyperliquid */
 .wallet-adapter-button {
-  background-color: #181C23 !important;
-  color: #F3F5F7 !important;
-  border: 1px solid #2A303B !important;
-  border-radius: 9999px !important;
-  height: 34px !important;
-  padding: 0 14px !important;
+  background-color: #151922 !important;
+  color: #EAECEF !important;
+  border: 1px solid #262D3B !important;
+  border-radius: 6px !important;
+  height: 30px !important;
+  padding: 0 12px !important;
   font-family: var(--font-sans), "Inter", sans-serif !important;
-  font-size: 13px !important;
+  font-size: 12.5px !important;
   font-weight: 500 !important;
   line-height: 1 !important;
   box-shadow: none !important;
@@ -74,10 +73,10 @@ body {
 }
 
 .wallet-adapter-button:hover {
-  background-color: #222730 !important;
-  border-color: #3C4556 !important;
+  background-color: #1E232D !important;
+  border-color: #3B4456 !important;
 }
 
 input[type="range"] {
-  accent-color: #F3F5F7;
+  accent-color: #0ECB81;
 }
