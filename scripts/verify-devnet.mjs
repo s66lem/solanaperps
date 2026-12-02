@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+/**
+ * Taper — 30-Second One-Command Judge Verifier (`pnpm verify`)
+ * Independently re-fetches and verifies live public Solana Devnet state and confirmed
+ * transaction logs across Policy Guardian, Drift Protocol v2, and PREDICT Spark pm-AMM.
+ * Zero wallet, zero API keys, zero local validator required.
+ */
+
+const RPC = process.env.SOLANA_DEVNET_RPC || "https://api.devnet.solana.com";
+
+const PROGRAM_ID = "EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc";
+const DRIFT_PROGRAM_ID = "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH";
+const PM_AMM_PROGRAM_ID = "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV";
+
+const FOMC_POOL = "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut";
+const DRIFT_USER = "72pZm788ZQ3qUUMx8976SpKu2TXLVuU5vrkKedX54x99";
+const DELEGATE_PDA = "BMQgPjHaY8WLxRqESvxDkEnaZSeULnLigmxEVagfedeV";
+const POLICY_PDA = "FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt";
+
+const PASS_TXS = [
+  { name: "Program Deploy", sig: "XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC" },
+  { name: "pm-AMM Create FOMC Market (#264)", sig: "5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9" },
+  { name: "pm-AMM Init Dynamic Gaussian Pool", sig: "3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8" },
+  { name: "Atomic Drift Delegate + Register Policy", sig: "2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd" },
+  { name: "Deep Pool (>70% YES) arm_protection PASS", sig: "24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh" },
+  { name: "1-Click Atomic Revoke PASS", sig: "22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz" },
+];
+
+const REJECT_TXS = [
+  { name: "Attack 1: Thin Pool Spoof (>70% YES)", sig: "4QwKByBSnvdus12Usb7hS8wkJzrfdgXY3e1gGV4fXbj8o6Rd3eBFKadgEXZUYH3mBbiZ79XFvsqdUVRUafFTXgLo", expect: "InsufficientExecutableDepth" },
+  { name: "Attack 2: Expired Pool Maturity Guard", sig: "4PwVY6RC22nA8kCCoyzMekbhEAeoVSWnLPULPn5tLwQu71TtWV3CF2kb3bX2ZWaZ7cC8K2XMs1LuGgtrXphdT8gg", expect: "PmAmmPoolExpired" },
+  { name: "Attack 3: Unauthorized Keeper Hijack", sig: "VqSCtTG6ZUu2RFgQYHLTFCTxeWCJ9x3wqAUKS5ALMs6xa7cAV6QpKrJbC4rRCw5eTNSLoom6H87VF2eERNakPGW", expect: "UnauthorizedCaller" },
+  { name: "Attack 4: Flash-Loan Premature Exec", sig: "3MRoovtXyBDnYgbfo5wx7AsoUtwpKHmpgyXw6F1xenvs9jPc1YofyJRbGmY5RRDQ4cQ8hXss1ptwek59YnNhfrXC", expect: "ArmDelayNotSatisfied" },
+  { name: "Attack 5: Pre-Signed Keeper Loses Revoke Race", sig: "36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS", expect: "AccountNotInitialized" },
+];
+
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function toBase58(bytes) {
+  let num = 0n;
+  for (const b of bytes) num = (num << 8n) + BigInt(b);
+  let out = "";
+  while (num > 0n) {
+    out = BASE58_ALPHABET[Number(num % 58n)] + out;
+    num /= 58n;
+  }
+  for (const b of bytes) {
+    if (b === 0) out = "1" + out;
+    else break;
+  }
+  return out;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function rpc(method, params) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const res = await fetch(RPC, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    if (res.status === 429) {
+      await sleep(1000 * (attempt + 1));
+      continue;
+    }
+    const json = await res.json();
+    if (json.error) throw new Error(`${method}: ${json.error.message}`);
+    return json.result;
+  }
+  throw new Error(`${method}: rate-limited after retries`);
+}
+
+function gaussianCdf(z) {
+  const neg = z < 0;
+  const x = Math.abs(z);
+  const t = 1 / (1 + 0.2316419 * x);
+  const poly = t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  const pdf = Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI);
+  const tail = Math.min(1, Math.max(0, pdf * poly));
+  return neg ? tail : 1 - tail;
+}
+
+async function main() {
+  console.log(`\n=== TAPER LIVE SOLANA DEVNET VERIFIER (${RPC}) ===\n`);
+  let failed = 0;
+  const check = (label, ok, detail) => {
+    console.log(`${ok ? "[PASS]" : "[FAIL]"} ${label} — ${detail}`);
+    if (!ok) failed++;
+  };
+
+  // 1. Live Accounts Check (single batched RPC call)
+  const accts = (await rpc("getMultipleAccounts", [
+    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA],
+    { encoding: "base64" },
+  ])).value;
+
+  check("Policy Guardian Program Executable", Boolean(accts[0]?.executable), PROGRAM_ID);
+
+  const poolBuf = accts[1]?.data?.[0] ? Buffer.from(accts[1].data[0], "base64") : null;
+  check(
+    "Live Devnet FOMC Dynamic Gaussian pm-AMM Pool",
+    Boolean(poolBuf && accts[1].owner === PM_AMM_PROGRAM_ID && poolBuf.length === 228),
+    poolBuf ? `${FOMC_POOL} (dynamic=${poolBuf[216] === 1}, collateral=$${Number(poolBuf.readBigUInt64LE(217)) / 1e6})` : "missing"
+  );
+
+  if (poolBuf) {
+    const yesRes = toBase58(poolBuf.subarray(40, 72));
+    const noRes = toBase58(poolBuf.subarray(72, 104));
+    const L = Number(poolBuf.readBigUInt64LE(168) + (poolBuf.readBigUInt64LE(176) << 64n)) / 1e18;
+    const resAccts = (await rpc("getMultipleAccounts", [[yesRes, noRes], { encoding: "base64" }])).value;
+    const x = Number(Buffer.from(resAccts[0].data[0], "base64").readBigUInt64LE(64)) / 1e6;
+    const y = Number(Buffer.from(resAccts[1].data[0], "base64").readBigUInt64LE(64)) / 1e6;
+    const z = (y - x) / L;
+    const prob = gaussianCdf(z);
+    const depth = L * (Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI));
+    check(
+      "On-Chain Gaussian Quote Decode (4MZb...ir6ut)",
+      prob > 0.7 && depth > 150,
+      `YES=${(prob * 100).toFixed(2)}% | V(P)=$${depth.toFixed(2)} USDG | L=$${L.toFixed(1)}`
+    );
+  }
+
+  const driftBuf = accts[2]?.data?.[0] ? Buffer.from(accts[2].data[0], "base64") : null;
+  const delegateOnChain = driftBuf ? toBase58(driftBuf.subarray(40, 72)) : "";
+  check(
+    "Live Drift v2 User.delegate @ offset 40..72",
+    Boolean(driftBuf && accts[2].owner === DRIFT_PROGRAM_ID && delegateOnChain === DELEGATE_PDA),
+    `delegate=${delegateOnChain}`
+  );
+
+  const policyBuf = accts[3]?.data?.[0] ? Buffer.from(accts[3].data[0], "base64") : null;
+  check(
+    "Live Standing ProtectionPolicy PDA",
+    Boolean(policyBuf && accts[3].owner === PROGRAM_ID),
+    `${POLICY_PDA} (${policyBuf ? policyBuf.length : 0} bytes)`
+  );
+
+  console.log("\n--- Confirmed Positive Devnet Lifecycle Transactions ---");
+  for (const item of PASS_TXS) {
+    await sleep(650);
+    const tx = await rpc("getTransaction", [item.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+    const ok = Boolean(tx && tx.meta && tx.meta.err === null);
+    check(item.name, ok, `slot=${tx?.slot ?? "?"} tx=${item.sig.slice(0, 12)}...`);
+  }
+
+  console.log("\n--- Confirmed On-Chain Attack-Rejection Matrix (Real Devnet Logs) ---");
+  for (const item of REJECT_TXS) {
+    await sleep(650);
+    const tx = await rpc("getTransaction", [item.sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]);
+    const logs = tx?.meta?.logMessages || [];
+    const hit = logs.find((l) => l.includes(item.expect));
+    const ok = Boolean(tx && tx.meta && tx.meta.err !== null && hit);
+    check(item.name, ok, hit ? `${item.expect} (slot=${tx.slot} tx=${item.sig.slice(0, 12)}...)` : `missing ${item.expect}`);
+  }
+
+  console.log(`\n=== VERIFICATION SUMMARY: ${failed === 0 ? "ALL CHECKS PASSED" : `${failed} CHECKS FAILED`} ===\n`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error("VERIFIER ERROR:", err);
+  process.exit(1);
+});

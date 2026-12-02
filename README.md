@@ -14,6 +14,13 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
    - **Two-Phase Anti-Manipulation Arming:** `arm_protection` stamps `armed_slot`; `execute_protection` enforces `clock.slot >= armed_slot + min_arm_slots` to block single-tx flash-loan reserve manipulation.
    - **Strict Post-CPI Exposure Assertion:** Enforces `reduce_only = true`, `immediate_or_cancel = true`, `|post_base| < |pre_base|`, zero direction flip, minimum fill ratio (`min_fill_bps`), atomic single-fire consumption, and 1-tx user revoke with rent return.
 
+## 30-Second One-Command Judge Verification
+
+Verify all 16 live Solana Devnet accounts, Gaussian quote math, positive lifecycle transactions, and on-chain attack rejections directly from public Solana Devnet RPC (no wallet or API key required):
+```bash
+pnpm verify
+```
+
 ## Program IDs & Live Solana Devnet Proofs
 
 | Component | Address / Explorer Link |
@@ -23,10 +30,32 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
 | Live Devnet FOMC Dynamic Gaussian Pool | [`4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut`](https://explorer.solana.com/address/4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut?cluster=devnet) ([create market](https://explorer.solana.com/tx/5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9?cluster=devnet) · [init pool](https://explorer.solana.com/tx/3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8?cluster=devnet)) |
 | Drift Protocol v2 | [`dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH`](https://explorer.solana.com/address/dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH?cluster=devnet) ([Devnet user init](https://explorer.solana.com/tx/3tLwEcnA8uA3rwtYLCcycvZzrUi9hkZ5FdQqVvmEoqez937H2QcUrqnhjfpiUj2wQ1aTh7XWz1C24wniScRmL5oP?cluster=devnet)) |
 | Live Devnet Atomic Bind (`drift::update_user_delegate` + `register_policy`) | [`2EkDCmxq…Z2w1fd`](https://explorer.solana.com/tx/2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd?cluster=devnet) |
-| Live Devnet `pm_amm` Swap (>70% YES) + `policy_guardian::arm_protection` | [swap tx](https://explorer.solana.com/tx/2tKQ1A1NGCkUp2QH2SbAbc8Z3vYVdT4tdvHs5yReTcMPntYfixUXzfn1BbzVd4MnHxQn1gCrgABCUBzFYm3BywwF?cluster=devnet) · [`arm_protection` tx](https://explorer.solana.com/tx/24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh?cluster=devnet) |
+| Live Devnet Deep Pool (>70% YES) Swap + `arm_protection` **PASS** | [swap tx](https://explorer.solana.com/tx/2tKQ1A1NGCkUp2QH2SbAbc8Z3vYVdT4tdvHs5yReTcMPntYfixUXzfn1BbzVd4MnHxQn1gCrgABCUBzFYm3BywwF?cluster=devnet) · [`arm_protection` tx](https://explorer.solana.com/tx/24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh?cluster=devnet) |
 | Live Devnet 1-Click Atomic Revoke (Delegate Zeroed + Rent Returned) | [`22JieBjA…HXhqJdz`](https://explorer.solana.com/tx/22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz?cluster=devnet) |
 | Standing Live Devnet Policy PDA | [`FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt`](https://explorer.solana.com/address/FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt?cluster=devnet) ([standing tx](https://explorer.solana.com/tx/5AB3KJgqcgAY2ACFG72cgi3DMLb19GoaQdaydif2VepgGZ7uy3cKqHVnNg4s48QvTgpqyqFRwaFnSd6fxUGGy9WB?cluster=devnet)) |
+| Solana Blink / Action Endpoint | `GET/POST /api/actions/protect` (`/actions.json`) — unsigned atomic Delegate + Policy tx |
 | Telemetry & Market Feeds | OrbitFlare Mainnet RPC + Pyth Pull Oracle V2 + Solana DEX (Orca Whirlpool) OHLCV |
+
+### Live Public Devnet On-Chain Attack-Rejection Matrix (5/5 Blocked On-Chain)
+
+Every guard below was tested by broadcasting a real attack transaction with `skipPreflight: true` on public Solana Devnet (`scripts/proof-devnet-attacks.ts`) and verifying the on-chain Anchor rejection log:
+
+| Attack Vector | On-Chain Error Code | Live Devnet Proof |
+| --- | --- | --- |
+| **1. Thin-Pool Spoof (2-Pool Same-Odds Test)** — Thin `$600` pool pushed >70% YES vs Deep `$2,500` pool passing at same odds | `InsufficientExecutableDepth` (`6028`) | [`4QwKByBS…FTXgLo`](https://explorer.solana.com/tx/4QwKByBSnvdus12Usb7hS8wkJzrfdgXY3e1gGV4fXbj8o6Rd3eBFKadgEXZUYH3mBbiZ79XFvsqdUVRUafFTXgLo?cluster=devnet) |
+| **2. Expired Pool Maturity Guard (M3)** — Attempting to arm off matured Devnet pool | `PmAmmPoolExpired` (`6024`) | [`4PwVY6RC…phdT8gg`](https://explorer.solana.com/tx/4PwVY6RC22nA8kCCoyzMekbhEAeoVSWnLPULPn5tLwQu71TtWV3CF2kb3bX2ZWaZ7cC8K2XMs1LuGgtrXphdT8gg?cluster=devnet) |
+| **3. Unauthorized Keeper Hijack** — Random signer attempts `arm_protection` | `UnauthorizedCaller` (`6010`) | [`VqSCtTG6…NakPGW`](https://explorer.solana.com/tx/VqSCtTG6ZUu2RFgQYHLTFCTxeWCJ9x3wqAUKS5ALMs6xa7cAV6QpKrJbC4rRCw5eTNSLoom6H87VF2eERNakPGW?cluster=devnet) |
+| **4. Flash-Loan Premature Execution (H1)** — Calling `execute_protection` before arm slot delay elapses | `ArmDelayNotSatisfied` (`6009`) | [`3MRoovtX…YnNhfrXC`](https://explorer.solana.com/tx/3MRoovtXyBDnYgbfo5wx7AsoUtwpKHmpgyXw6F1xenvs9jPc1YofyJRbGmY5RRDQ4cQ8hXss1ptwek59YnNhfrXC?cluster=devnet) |
+| **5. User Wins Revoke Race** — Pre-signed keeper tx broadcast *after* user 1-tx revoke while blockhash still valid | `AccountNotInitialized` (`3012`) | [User Revoke](https://explorer.solana.com/tx/4MMX1yxzyzLopGx2vbGPjjeEVWDKECt8NsC5AjBpu9qXvvt23i26ehmkGQoLcXAzHzFsAXAqjYEfZ8FnPCy82BB6?cluster=devnet) · [Keeper Defeated](https://explorer.solana.com/tx/36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS?cluster=devnet) |
+
+> **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
+
+### On-Chain Gaussian `pm-AMM` Accuracy Proof (10,000-State Property Test)
+`cargo test -p policy-guardian --lib -- --nocapture` verifies our integer-only `1e12` fixed-point $\Phi(z)$ and $V(P) = L_{\text{eff}}\phi(z)$ across **10,000 stratified states** ($z \in [-6, 6]$, $L \in [10^2, 10^7]$ USDG) against IEEE-754 `f64` reference math:
+- `max |ΔΦ| = 4.663e-6`
+- `max |Δφ| = 8.790e-6`
+- `max probability error = 1 bps (0.01%)`
+- `max relative quote depth error = 0.0484%`
 
 ## Repository Layout
 

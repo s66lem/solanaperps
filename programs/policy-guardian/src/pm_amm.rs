@@ -396,4 +396,83 @@ mod tests {
         let q_dyn = dyn_pool.evaluate_quote(400_000_000, 400_000_000, 1500).unwrap();
         assert!((q_dyn.liq_ratio_bps as i32 - 7071).abs() <= 2);
     }
+
+    #[test]
+    fn test_gaussian_10k_reference_accuracy() {
+        // Property test over 10,000 stratified states across z in [-6, 6] and L in [100, 10_000_000] USDG
+        // comparing on-chain integer-only 1e12 fixed-point Phi(z) & phi(z) against IEEE-754 f64 reference math.
+        let mut max_cdf_err: f64 = 0.0;
+        let mut max_pdf_err: f64 = 0.0;
+        let mut max_prob_bps_err: i32 = 0;
+        let mut max_depth_rel_err: f64 = 0.0;
+        let samples: usize = 10_000;
+
+        for i in 0..samples {
+            // Stratified z in [-6.0, +6.0]
+            let z_f64 = -6.0 + 12.0 * (i as f64) / ((samples - 1) as f64);
+            let z_fp = (z_f64 * (PM_AMM_SCALE as f64)).round() as i128;
+
+            // Exact IEEE-754 f64 reference PDF and Abramowitz-Stegun / high-precision CDF
+            let pdf_ref = (-0.5 * z_f64 * z_f64).exp() / (2.0 * std::f64::consts::PI).sqrt();
+            // High-precision reference erf via Karagiannidis/Cody rational approximation / Simpson integration
+            let cdf_ref = {
+                // 64-step Simpson integration of phi(t) from 0 to |z| -> accurate to < 1e-12
+                let a = z_f64.abs();
+                let steps = 64usize;
+                let h = a / (steps as f64);
+                let phi = |t: f64| (-0.5 * t * t).exp() / (2.0 * std::f64::consts::PI).sqrt();
+                let mut sum = phi(0.0) + phi(a);
+                for k in 1..steps {
+                    let t = (k as f64) * h;
+                    sum += if k % 2 == 0 { 2.0 } else { 4.0 } * phi(t);
+                }
+                let integral = sum * h / 3.0;
+                if z_f64 >= 0.0 {
+                    (0.5 + integral).min(1.0)
+                } else {
+                    (0.5 - integral).max(0.0)
+                }
+            };
+
+            let cdf_fp = (gaussian_cdf(z_fp).unwrap() as f64) / (PM_AMM_SCALE as f64);
+            let pdf_fp = (gaussian_pdf(z_fp).unwrap() as f64) / (PM_AMM_SCALE as f64);
+
+            let cdf_err = (cdf_fp - cdf_ref).abs();
+            let pdf_err = (pdf_fp - pdf_ref).abs();
+            if cdf_err > max_cdf_err {
+                max_cdf_err = cdf_err;
+            }
+            if pdf_err > max_pdf_err {
+                max_pdf_err = pdf_err;
+            }
+
+            let bps_fp = (cdf_fp * 10_000.0).floor() as i32;
+            let bps_ref = (cdf_ref * 10_000.0).floor() as i32;
+            let bps_err = (bps_fp - bps_ref).abs();
+            if bps_err > max_prob_bps_err {
+                max_prob_bps_err = bps_err;
+            }
+
+            // Check executable depth V(P) = L * phi(z) across varying pool scales where pdf > 1e-4
+            if pdf_ref > 1e-4 {
+                let l_usdg = 100.0 + ((i % 100) as f64) * 100_000.0;
+                let rel_err = ((l_usdg * pdf_fp) - (l_usdg * pdf_ref)).abs() / (l_usdg * pdf_ref);
+                if rel_err > max_depth_rel_err {
+                    max_depth_rel_err = rel_err;
+                }
+            }
+        }
+
+        println!(
+            "10,000-state Gaussian pm-AMM accuracy: max |dPhi|={:.3e}, max |dphi|={:.3e}, max_bps_err={}, max_rel_depth_err={:.4}%",
+            max_cdf_err,
+            max_pdf_err,
+            max_prob_bps_err,
+            max_depth_rel_err * 100.0
+        );
+        assert!(max_cdf_err < 1e-5, "CDF error too high: {}", max_cdf_err);
+        assert!(max_pdf_err < 1e-5, "PDF error too high: {}", max_pdf_err);
+        assert!(max_prob_bps_err <= 1, "Probability bps error > 1: {}", max_prob_bps_err);
+        assert!(max_depth_rel_err < 5e-4, "Relative depth error > 0.05%: {}", max_depth_rel_err);
+    }
 }
