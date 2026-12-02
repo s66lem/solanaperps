@@ -126,6 +126,11 @@ async function main() {
       maxExecPrice: new BN(0),
       minArmSlots: new BN(4),
       expiryTs: new BN(0),
+      crankBountyLamports: new BN(0),
+      cancelRestingOrders: false,
+      secondaryPmAmmPool: PublicKey.default,
+      copulaCorrBps: 0,
+      secondaryMinDepthUsdg: new BN(0),
     })
     .accounts({
       owner: payer.publicKey,
@@ -182,6 +187,11 @@ async function main() {
       maxExecPrice: new BN(0),
       minArmSlots: new BN(4),
       expiryTs: new BN(0),
+      crankBountyLamports: new BN(0),
+      cancelRestingOrders: false,
+      secondaryPmAmmPool: PublicKey.default,
+      copulaCorrBps: 0,
+      secondaryMinDepthUsdg: new BN(0),
     })
     .accounts({
       owner: payer.publicKey,
@@ -240,6 +250,11 @@ async function main() {
         maxExecPrice: new BN(0),
         minArmSlots: new BN(4),
         expiryTs: new BN(0),
+        crankBountyLamports: new BN(0),
+        cancelRestingOrders: false,
+        secondaryPmAmmPool: PublicKey.default,
+        copulaCorrBps: 0,
+        secondaryMinDepthUsdg: new BN(0),
       })
       .accounts({
         owner: payer.publicKey,
