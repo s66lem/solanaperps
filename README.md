@@ -14,14 +14,19 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
    - **Two-Phase Anti-Manipulation Arming:** `arm_protection` stamps `armed_slot`; `execute_protection` enforces `clock.slot >= armed_slot + min_arm_slots` to block single-tx flash-loan reserve manipulation.
    - **Strict Post-CPI Exposure Assertion:** Enforces `reduce_only = true`, `immediate_or_cancel = true`, `|post_base| < |pre_base|`, zero direction flip, minimum fill ratio (`min_fill_bps`), atomic single-fire consumption, and 1-tx user revoke with rent return.
 
-## Program IDs & Verified Endpoints
+## Program IDs & Live Solana Devnet Proofs
 
-| Component | Address / Network |
+| Component | Address / Explorer Link |
 |---|---|
-| `policy_guardian` (Anchor) | `EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc` |
-| PREDICT Spark `pm-AMM` | `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV` (Devnet live) |
-| Drift Protocol v2 | `dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH` (Devnet + Mainnet) |
-| Telemetry Feed | OrbitFlare Mainnet HTTP RPC (~41–48 ms RTT) + WebSocket `slotSubscribe` |
+| `policy_guardian` (Anchor — **Live Devnet**) | [`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`](https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet) ([deploy tx](https://explorer.solana.com/tx/XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC?cluster=devnet)) |
+| PREDICT Spark `pm-AMM` | [`EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`](https://explorer.solana.com/address/EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV?cluster=devnet) (Devnet live) |
+| Live Devnet FOMC Dynamic Gaussian Pool | [`4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut`](https://explorer.solana.com/address/4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut?cluster=devnet) ([create market](https://explorer.solana.com/tx/5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9?cluster=devnet) · [init pool](https://explorer.solana.com/tx/3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8?cluster=devnet)) |
+| Drift Protocol v2 | [`dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH`](https://explorer.solana.com/address/dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH?cluster=devnet) ([Devnet user init](https://explorer.solana.com/tx/3tLwEcnA8uA3rwtYLCcycvZzrUi9hkZ5FdQqVvmEoqez937H2QcUrqnhjfpiUj2wQ1aTh7XWz1C24wniScRmL5oP?cluster=devnet)) |
+| Live Devnet Atomic Bind (`drift::update_user_delegate` + `register_policy`) | [`2EkDCmxq…Z2w1fd`](https://explorer.solana.com/tx/2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd?cluster=devnet) |
+| Live Devnet `pm_amm` Swap (>70% YES) + `policy_guardian::arm_protection` | [swap tx](https://explorer.solana.com/tx/2tKQ1A1NGCkUp2QH2SbAbc8Z3vYVdT4tdvHs5yReTcMPntYfixUXzfn1BbzVd4MnHxQn1gCrgABCUBzFYm3BywwF?cluster=devnet) · [`arm_protection` tx](https://explorer.solana.com/tx/24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh?cluster=devnet) |
+| Live Devnet 1-Click Atomic Revoke (Delegate Zeroed + Rent Returned) | [`22JieBjA…HXhqJdz`](https://explorer.solana.com/tx/22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz?cluster=devnet) |
+| Standing Live Devnet Policy PDA | [`FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt`](https://explorer.solana.com/address/FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt?cluster=devnet) ([standing tx](https://explorer.solana.com/tx/5AB3KJgqcgAY2ACFG72cgi3DMLb19GoaQdaydif2VepgGZ7uy3cKqHVnNg4s48QvTgpqyqFRwaFnSd6fxUGGy9WB?cluster=devnet)) |
+| Telemetry & Market Feeds | OrbitFlare Mainnet RPC + Pyth Pull Oracle V2 + Solana DEX (Orca Whirlpool) OHLCV |
 
 ## Repository Layout
 
@@ -30,8 +35,9 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
 - [scripts/e2e-real-drift-production.ts](scripts/e2e-real-drift-production.ts): Zero-mock production-binary integration proof running unmodified `policy_guardian.so` alongside real `drift.so` and real `pm_amm.so` (real `drift::initialize_user`, atomic `drift::update_user_delegate` + `register_policy`, real Gaussian `pm_amm::swap`, production `arm_protection`, and atomic 1-tx revoke zeroing Drift's delegate and closing the Policy PDA).
 - [scripts/e2e-real-pmamm.ts](scripts/e2e-real-pmamm.ts): End-to-end fill proof executing real `EwanSpark/pmAMM` `.so` instructions (`initialize_registry`, `create_market`, `initialize_pool`, `buy_outcome_tokens`, `swap`) alongside `policy_guardian` reduce-only exposure reduction (`+5.0 -> +3.0 SOL`) and replay rejection.
 - [scripts/benchmark-orbitflare.mjs](scripts/benchmark-orbitflare.mjs): Live latency benchmark measuring OrbitFlare Mainnet HTTP RPC (`p50 = 46.1 ms`, `p95 = 49.3 ms`), OrbitFlare WS `slotSubscribe` (`p50 = 200.8 ms`, `p95 = 256.0 ms`), local Gaussian $\Phi/\phi$ evaluation (`0.21 µs/eval`), and live Devnet `EwanSpark/pmAMM` pool decoding.
+- [scripts/proof-live-devnet.ts](scripts/proof-live-devnet.ts): Live public Solana Devnet 7-step proof creating an unexpired dynamic Gaussian FOMC pool on `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`, atomically binding Drift v2 delegate + `policy_guardian::register_policy`, executing real `pm_amm` swaps past 70%, arming on-chain via `arm_protection`, and executing 1-click atomic revoke.
 - [keeper](keeper): Sub-second TypeScript keeper using OrbitFlare WebSockets with mandatory reconnect resync, stale-feed/thin-depth rejection, pre-submit HTTP re-fetch, two-phase arming, and concurrency idempotency.
-- [app](app): Next.js *Standing Orders* terminal with Solana Wallet Adapter, atomic Drift delegate + Policy PDA + PREDICT `pm-AMM` compound hedge transaction builders ([app/src/lib/policyGuardianTx.ts](app/src/lib/policyGuardianTx.ts)), live `/api/telemetry` feed + Devnet `pm-AMM` pool picker, inline Gaussian depth curve, event shock mode, and cascade replay.
+- [app](app): Next.js dark-mode institutional **Taper** trading terminal with Solana Wallet Adapter, live Solana DEX (Orca) OHLCV + Pyth Pull Oracle V2 telemetry, Drift Liquidation-Price Shield (`Safe` auto-cut), Gaussian `pm-AMM` vs CPMM + Leaf-Drop simulator, 4-stage Anchor pipeline visualizer, atomic Drift/Policy/pm-AMM tx builders ([app/src/lib/policyGuardianTx.ts](app/src/lib/policyGuardianTx.ts)), and live Devnet Explorer proof links.
 
 ## Verification & Local Development
 

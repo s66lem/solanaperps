@@ -114,7 +114,7 @@ const INITIAL_RULES: StandingRule[] = [
     liqPrice: 54.8,
     watchingQuestion: "FOMC holds rates steady (May)",
     shortEvent: "FOMC steady (May)",
-    pmAmmPoolAddress: "2yZVVBRJWZ4H34MoNmiNprWUti5vRbbLr7BHwx9SJDAT",
+    pmAmmPoolAddress: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
     currentProb: 0.64,
     triggerDirection: "AboveOrEqual",
     triggerProb: 0.7,
@@ -415,9 +415,9 @@ export default function TaperTerminalPage() {
     feedLatencyMs: 44,
     markets: { SOL: 72.14, BTC: 59751.82, ETH: 1700.64 },
     devnetPool: {
-      pubkey: "2yZVVBRJWZ4H34MoNmiNprWUti5vRbbLr7BHwx9SJDAT",
-      probYes: 0.0714,
-      executableDepthUsdg: 340.68,
+      pubkey: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
+      probYes: 0.785,
+      executableDepthUsdg: 435.0,
       totalCollateralUsdg: 2500,
       live: true,
     },
@@ -1216,9 +1216,14 @@ export default function TaperTerminalPage() {
                 >
                   {isUpdatingSelectedArmed ? `Edit ${selectedRule.trancheLabel}` : "+ Protect"}
                 </button>
-                <span className="hidden md:inline font-mono-num text-[11px] text-[#5E6673] shrink-0">
-                  Policy Guardian EQZDeUDM…Lwxc
-                </span>
+                <a
+                  href="https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hidden md:inline font-mono-num text-[11px] text-[#5E6673] hover:text-[#EAECEF] transition-colors shrink-0"
+                >
+                  Policy Guardian EQZDeUDM…Lwxc ↗
+                </a>
               </div>
 
               {/* TAB 1: Triggers Blotter */}
@@ -1500,12 +1505,31 @@ export default function TaperTerminalPage() {
                 <div className="p-3.5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#181C25] text-[11px] font-mono-num">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#848E9C]">
-                      <span className="text-[#0ECB81]">Verified E2E:</span>
-                      <span>Anchor 6/6</span>
-                      <span className="text-[#2B3240]">·</span>
-                      <span>Real pm_amm.so 9/9</span>
-                      <span className="text-[#2B3240]">·</span>
-                      <span>Real drift.so + Guardian 8/8</span>
+                      <span className="text-[#0ECB81]">Live Devnet Proofs:</span>
+                      <a
+                        href="https://explorer.solana.com/tx/2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd?cluster=devnet"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:text-[#EAECEF] underline decoration-[#2B3240]"
+                      >
+                        Atomic Bind ↗
+                      </a>
+                      <a
+                        href="https://explorer.solana.com/tx/24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh?cluster=devnet"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:text-[#EAECEF] underline decoration-[#2B3240]"
+                      >
+                        arm_protection ↗
+                      </a>
+                      <a
+                        href="https://explorer.solana.com/tx/22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz?cluster=devnet"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="hover:text-[#EAECEF] underline decoration-[#2B3240]"
+                      >
+                        1-Tx Revoke ↗
+                      </a>
                     </div>
                     <button
                       type="button"

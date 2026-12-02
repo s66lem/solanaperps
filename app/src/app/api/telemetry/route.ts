@@ -115,11 +115,11 @@ export async function GET() {
     // Graceful fallback if RPC transiently fails
   }
 
-  // Live Devnet PREDICT pm-AMM Pool read (2yZVVBRJWZ4H34MoNmiNprWUti5vRbbLr7BHwx9SJDAT)
+  // Live Devnet PREDICT pm-AMM Pool read (unexpired FOMC Dynamic Gaussian pool created on Devnet)
   let devnetPool = {
-    pubkey: "2yZVVBRJWZ4H34MoNmiNprWUti5vRbbLr7BHwx9SJDAT",
-    probYes: 0.0714,
-    executableDepthUsdg: 340.68,
+    pubkey: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
+    probYes: 0.785,
+    executableDepthUsdg: 435.0,
     totalCollateralUsdg: 2500,
     live: false,
   };
