@@ -3,7 +3,6 @@ import path from "path";
 import http from "http";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { OrbitFlareWsStream } from "./wsStream.js";
-import { parseDriftPerpMarketOracle } from "./driftParser.js";
 import { evaluatePoolQuote, parsePmAmmPool, parseSplTokenAmount } from "./pmAmmMath.js";
 
 function loadEnvFile(filePath: string): Record<string, string> {
@@ -27,8 +26,19 @@ const env = (key: string, fallback = "") => process.env[key] || envLocal[key] ||
 const ORBITFLARE_RPC_URL = env("ORBITFLARE_RPC_URL");
 const ORBITFLARE_WS_URL = env("ORBITFLARE_WS_URL");
 const DEVNET_RPC_URL = env("SOLANA_RPC_URL", "https://api.devnet.solana.com");
-const SOL_PERP_MARKET = env("DRIFT_DEVNET_SOL_PERP_MARKET", "8UJgxaiQx5nTrdDgph5FiahMmzduuLTLf5WmsPegYA6W");
-const SAMPLE_PM_AMM_POOL = env("PM_AMM_WATCH_POOL", "2yZVVBRJWZ4H34MoNmiNprWUti5vRbbLr7BHwx9SJDAT");
+const PYTH_SOL_USD_MAINNET = env("PYTH_SOL_USD_FEED", "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+const LIVE_FOMC_PM_AMM_POOL = env("PM_AMM_WATCH_POOL", "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut");
+const POLICY_GUARDIAN_PROGRAM_ID = new PublicKey("EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc");
+
+function parsePythPullV2Price(data: Buffer): { priceUsd: number; publishTime: number } | null {
+  if (data.length < 102) return null;
+  const rawPrice = data.readBigInt64LE(73);
+  const exponent = data.readInt32LE(89);
+  const publishTime = Number(data.readBigInt64LE(93));
+  const priceUsd = Number(rawPrice) * Math.pow(10, exponent);
+  if (!Number.isFinite(priceUsd) || priceUsd <= 0) return null;
+  return { priceUsd, publishTime };
+}
 
 interface TelemetryState {
   cluster: string;
@@ -39,6 +49,7 @@ interface TelemetryState {
   reconnectCount: number;
   driftSolPerpMainnetUsd: number | null;
   driftSolPerpOracleTs: number | null;
+  activeDevnetPolicies: number;
   pmAmmDevnetPool: {
     pubkey: string;
     probYes: number;
@@ -70,22 +81,31 @@ async function main() {
     reconnectCount: 0,
     driftSolPerpMainnetUsd: null,
     driftSolPerpOracleTs: null,
+    activeDevnetPolicies: 0,
     pmAmmDevnetPool: null,
   };
 
   async function refreshHttpBaseline() {
     const t0 = performance.now();
-    const solInfo = await mainnetConn.getAccountInfo(new PublicKey(SOL_PERP_MARKET));
+    const pythInfo = await mainnetConn.getAccountInfo(new PublicKey(PYTH_SOL_USD_MAINNET));
     const httpMs = Math.round(performance.now() - t0);
-    if (solInfo) {
-      const parsed = parseDriftPerpMarketOracle(solInfo.data);
-      state.driftSolPerpMainnetUsd = parsed.lastOraclePriceUsd;
-      state.driftSolPerpOracleTs = parsed.lastOracleTwapTs;
+    if (pythInfo) {
+      const parsed = parsePythPullV2Price(pythInfo.data);
+      if (parsed) {
+        state.driftSolPerpMainnetUsd = Number(parsed.priceUsd.toFixed(4));
+        state.driftSolPerpOracleTs = parsed.publishTime;
+      }
     }
 
     try {
-      const poolPk = new PublicKey(SAMPLE_PM_AMM_POOL);
-      const poolInfo = await devnetConn.getAccountInfo(poolPk);
+      const poolPk = new PublicKey(LIVE_FOMC_PM_AMM_POOL);
+      const [poolInfo, policyAccounts] = await Promise.all([
+        devnetConn.getAccountInfo(poolPk),
+        devnetConn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID, {
+          filters: [{ dataSize: 236 }],
+        }),
+      ]);
+      state.activeDevnetPolicies = policyAccounts.length;
       if (poolInfo) {
         const pool = parsePmAmmPool(poolInfo.data);
         const [yesInfo, noInfo] = await devnetConn.getMultipleAccountsInfo([
@@ -100,7 +120,7 @@ async function main() {
             Math.floor(Date.now() / 1000)
           );
           state.pmAmmDevnetPool = {
-            pubkey: SAMPLE_PM_AMM_POOL,
+            pubkey: LIVE_FOMC_PM_AMM_POOL,
             probYes: Number(quote.probYes.toFixed(4)),
             probBps: quote.probBps,
             executableDepthUsdg: Number(quote.executableDepthUsdg.toFixed(2)),
@@ -116,7 +136,8 @@ async function main() {
       JSON.stringify({
         event: "http_resync",
         httpMs,
-        driftSolPerpMainnetUsd: state.driftSolPerpMainnetUsd,
+        pythSolUsdMainnet: state.driftSolPerpMainnetUsd,
+        activeDevnetPolicies: state.activeDevnetPolicies,
         pmAmmDevnetPool: state.pmAmmDevnetPool,
       })
     );
@@ -127,7 +148,7 @@ async function main() {
   let prevSlotAt = 0;
   const stream = new OrbitFlareWsStream({
     wsUrl: ORBITFLARE_WS_URL,
-    accountPubkeys: [SOL_PERP_MARKET],
+    accountPubkeys: [PYTH_SOL_USD_MAINNET],
     onSlotUpdate: (slot, nowMs) => {
       state.orbitflareConnected = true;
       state.latestSlot = slot;
@@ -140,10 +161,12 @@ async function main() {
       state.lastSlotAtMs = nowMs;
     },
     onAccountUpdate: (ev) => {
-      if (ev.pubkey === SOL_PERP_MARKET) {
-        const parsed = parseDriftPerpMarketOracle(ev.data);
-        state.driftSolPerpMainnetUsd = parsed.lastOraclePriceUsd;
-        state.driftSolPerpOracleTs = parsed.lastOracleTwapTs;
+      if (ev.pubkey === PYTH_SOL_USD_MAINNET) {
+        const parsed = parsePythPullV2Price(ev.data);
+        if (parsed) {
+          state.driftSolPerpMainnetUsd = Number(parsed.priceUsd.toFixed(4));
+          state.driftSolPerpOracleTs = parsed.publishTime;
+        }
       }
     },
     onReconnectResync: async () => {

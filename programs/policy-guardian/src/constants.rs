@@ -41,3 +41,7 @@ pub const INV_SQRT_2PI: u128 = 398_942_280_401;
 
 /// Maximum |z| evaluated in Gaussian PDF/CDF before saturating to 0 or 1
 pub const MAX_ABS_GAUSSIAN_INPUT: i128 = 8 * PM_AMM_SCALE_I128;
+
+/// Maximum slot window after `armed_slot + min_arm_slots` during which an armed policy
+/// remains valid for execution (~60s on Solana). Prevents stale-arm flash-loan bypasses.
+pub const MAX_ARM_WINDOW_SLOTS: u64 = 150;

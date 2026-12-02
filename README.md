@@ -11,12 +11,12 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
 3. **Leaf Drop — Staged Liquidity-Decay Tranches:** Supports multi-tranche policies keyed to dynamic `pm-AMM` liquidity decay ($L_{\text{eff}}/L_0 \le \rho_k$) so positions shed exposure smoothly ahead of resolution rather than dumping into a cascade.
 4. **Audit-Hardened On-Chain Guardrails:**
    - **Oracle-Anchored Slippage Cap:** Reads Drift `PerpMarket.amm.historical_oracle_data.last_oracle_price` directly on-chain (no keeper-supplied oracle spoofing).
-   - **Two-Phase Anti-Manipulation Arming:** `arm_protection` stamps `armed_slot`; `execute_protection` enforces `clock.slot >= armed_slot + min_arm_slots` to block single-tx flash-loan reserve manipulation.
+   - **Two-Phase Anti-Manipulation Arming Window:** `arm_protection` stamps `armed_slot`; `execute_protection` enforces both a lower bound (`clock.slot >= armed_slot + min_arm_slots`, `ArmDelayNotSatisfied`) and an upper staleness bound (`clock.slot <= armed_slot + min_arm_slots + MAX_ARM_WINDOW_SLOTS`, `ArmWindowExpired`) so neither same-slot flash loans nor stale-arm flash-loan bypasses can fire a cut.
    - **Strict Post-CPI Exposure Assertion:** Enforces `reduce_only = true`, `immediate_or_cancel = true`, `|post_base| < |pre_base|`, zero direction flip, minimum fill ratio (`min_fill_bps`), atomic single-fire consumption, and 1-tx user revoke with rent return.
 
 ## 30-Second One-Command Judge Verification
 
-Verify all 16 live Solana Devnet accounts, Gaussian quote math, positive lifecycle transactions, and on-chain attack rejections directly from public Solana Devnet RPC (no wallet or API key required):
+Verify all 21 live Solana Devnet accounts, Gaussian quote math, positive lifecycle transactions, 1-tx 3-step Gaussian Ladder, and 7/7 on-chain attack rejections directly from public Solana Devnet RPC (no wallet or API key required):
 ```bash
 pnpm verify
 ```
@@ -25,20 +25,21 @@ pnpm verify
 
 | Component | Address / Explorer Link |
 |---|---|
-| `policy_guardian` (Anchor — **Live Devnet**) | [`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`](https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet) ([deploy tx](https://explorer.solana.com/tx/XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC?cluster=devnet)) |
+| `policy_guardian` (Anchor — **Live Devnet**) | [`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`](https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet) ([deploy](https://explorer.solana.com/tx/XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC?cluster=devnet) · [upgrade](https://explorer.solana.com/tx/5ox1xTeqmVLayxqhd4BLgncAfoGRk5iPBFkL3pbGfGukYxMfBKAVQ4BC45bwu8Bqx59Sap3sAdXWuib4MyUZSs6S?cluster=devnet)) |
 | PREDICT Spark `pm-AMM` | [`EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`](https://explorer.solana.com/address/EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV?cluster=devnet) (Devnet live) |
 | Live Devnet FOMC Dynamic Gaussian Pool | [`4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut`](https://explorer.solana.com/address/4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut?cluster=devnet) ([create market](https://explorer.solana.com/tx/5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9?cluster=devnet) · [init pool](https://explorer.solana.com/tx/3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8?cluster=devnet)) |
 | Drift Protocol v2 | [`dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH`](https://explorer.solana.com/address/dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH?cluster=devnet) ([Devnet user init](https://explorer.solana.com/tx/3tLwEcnA8uA3rwtYLCcycvZzrUi9hkZ5FdQqVvmEoqez937H2QcUrqnhjfpiUj2wQ1aTh7XWz1C24wniScRmL5oP?cluster=devnet)) |
 | Live Devnet Atomic Bind (`drift::update_user_delegate` + `register_policy`) | [`2EkDCmxq…Z2w1fd`](https://explorer.solana.com/tx/2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd?cluster=devnet) |
+| Live Devnet 1-Tx 3-Step Gaussian Taper Ladder (`1 Tx · 4 Ix`) | [`4LK3PQ59…bvLEChU`](https://explorer.solana.com/tx/4LK3PQ59YB4FXmkJxCfXCnrmDSxewxa1EywFjWHq7wPpRnKhqhGWuPjk4vmaUhVD9ji9y9yE8qLsk7HvUbvLEChU?cluster=devnet) (`T10/T11/T12` live PDAs) |
 | Live Devnet Deep Pool (>70% YES) Swap + `arm_protection` **PASS** | [swap tx](https://explorer.solana.com/tx/2tKQ1A1NGCkUp2QH2SbAbc8Z3vYVdT4tdvHs5yReTcMPntYfixUXzfn1BbzVd4MnHxQn1gCrgABCUBzFYm3BywwF?cluster=devnet) · [`arm_protection` tx](https://explorer.solana.com/tx/24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh?cluster=devnet) |
 | Live Devnet 1-Click Atomic Revoke (Delegate Zeroed + Rent Returned) | [`22JieBjA…HXhqJdz`](https://explorer.solana.com/tx/22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz?cluster=devnet) |
-| Standing Live Devnet Policy PDA | [`FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt`](https://explorer.solana.com/address/FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt?cluster=devnet) ([standing tx](https://explorer.solana.com/tx/5AB3KJgqcgAY2ACFG72cgi3DMLb19GoaQdaydif2VepgGZ7uy3cKqHVnNg4s48QvTgpqyqFRwaFnSd6fxUGGy9WB?cluster=devnet)) |
-| Solana Blink / Action Endpoint | `GET/POST /api/actions/protect` (`/actions.json`) — unsigned atomic Delegate + Policy tx |
+| Standing Live Devnet Policy PDAs (4 Live Accounts) | [`FEFURCZ2…pwNmt`](https://explorer.solana.com/address/FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt?cluster=devnet) + Ladder [`2qLrcfNF…`](https://explorer.solana.com/address/2qLrcfNFrwsgvRNGfa8P286s8uiPDQwpCp6YLjyvsYKD?cluster=devnet) / [`7TmnMqe9…`](https://explorer.solana.com/address/7TmnMqe9mgjAS52rd8jaUSRGqvTcXzSGhDCsQY8D1hAx?cluster=devnet) / [`DuhaBa3g…`](https://explorer.solana.com/address/DuhaBa3gcm7NicwiS6TJiUJBNREDQefp4HrVmUtjgRoG?cluster=devnet) |
+| Live On-Chain Devnet Inspector + Solana Blink | `GET /api/devnet-state` · `GET/POST /api/actions/protect` (`/actions.json`) |
 | Telemetry & Market Feeds | OrbitFlare Mainnet RPC + Pyth Pull Oracle V2 + Solana DEX (Orca Whirlpool) OHLCV |
 
-### Live Public Devnet On-Chain Attack-Rejection Matrix (5/5 Blocked On-Chain)
+### Live Public Devnet On-Chain Attack-Rejection Matrix (7/7 Blocked On-Chain)
 
-Every guard below was tested by broadcasting a real attack transaction with `skipPreflight: true` on public Solana Devnet (`scripts/proof-devnet-attacks.ts`) and verifying the on-chain Anchor rejection log:
+Every guard below was tested by broadcasting a real attack transaction with `skipPreflight: true` on public Solana Devnet (`scripts/proof-devnet-attacks.ts`, `scripts/proof-devnet-phase2.ts`) and verifying the on-chain Anchor rejection log:
 
 | Attack Vector | On-Chain Error Code | Live Devnet Proof |
 | --- | --- | --- |
@@ -47,6 +48,14 @@ Every guard below was tested by broadcasting a real attack transaction with `ski
 | **3. Unauthorized Keeper Hijack** — Random signer attempts `arm_protection` | `UnauthorizedCaller` (`6010`) | [`VqSCtTG6…NakPGW`](https://explorer.solana.com/tx/VqSCtTG6ZUu2RFgQYHLTFCTxeWCJ9x3wqAUKS5ALMs6xa7cAV6QpKrJbC4rRCw5eTNSLoom6H87VF2eERNakPGW?cluster=devnet) |
 | **4. Flash-Loan Premature Execution (H1)** — Calling `execute_protection` before arm slot delay elapses | `ArmDelayNotSatisfied` (`6009`) | [`3MRoovtX…YnNhfrXC`](https://explorer.solana.com/tx/3MRoovtXyBDnYgbfo5wx7AsoUtwpKHmpgyXw6F1xenvs9jPc1YofyJRbGmY5RRDQ4cQ8hXss1ptwek59YnNhfrXC?cluster=devnet) |
 | **5. User Wins Revoke Race** — Pre-signed keeper tx broadcast *after* user 1-tx revoke while blockhash still valid | `AccountNotInitialized` (`3012`) | [User Revoke](https://explorer.solana.com/tx/4MMX1yxzyzLopGx2vbGPjjeEVWDKECt8NsC5AjBpu9qXvvt23i26ehmkGQoLcXAzHzFsAXAqjYEfZ8FnPCy82BB6?cluster=devnet) · [Keeper Defeated](https://explorer.solana.com/tx/36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS?cluster=devnet) |
+| **6. Leaf-Drop Dynamic Liquidity-Decay Clock** — Arming before dynamic `L(t) = L₀√((T-t)/(T-t₀))` decays to tranche threshold | `LiquidityDecayClockNotReached` (`6029`) | [`mPAYQhcn…HUyBDs`](https://explorer.solana.com/tx/mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs?cluster=devnet) |
+| **7. Non-Disableable Depth Gate (Audit M2)** — Attempting `register_policy` with `min_executable_depth_usdg = 0` | `InvalidDepthGate` (`6002`) | [`NapYpY94…9uw4Ne`](https://explorer.solana.com/tx/NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne?cluster=devnet) |
+
+### Measured Solana Devnet Compute Unit (CU) Footprint
+Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`:
+- `register_policy`: **18,666 CU**
+- `arm_protection` (full on-chain 128-bit fixed-point Gaussian $\Phi(z)$ + $\phi(z)$ + dynamic $\sqrt{(T-t)/(T-t_0)}$ + depth gate $V(P)$): **46,509 CU** (~23% of a default 200k CU budget)
+- `revoke_policy`: **4,123 CU**
 
 > **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
 

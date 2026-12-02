@@ -16,14 +16,21 @@ const FOMC_POOL = "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut";
 const DRIFT_USER = "72pZm788ZQ3qUUMx8976SpKu2TXLVuU5vrkKedX54x99";
 const DELEGATE_PDA = "BMQgPjHaY8WLxRqESvxDkEnaZSeULnLigmxEVagfedeV";
 const POLICY_PDA = "FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt";
+const LADDER_PDAS = [
+  "2qLrcfNFrwsgvRNGfa8P286s8uiPDQwpCp6YLjyvsYKD",
+  "7TmnMqe9mgjAS52rd8jaUSRGqvTcXzSGhDCsQY8D1hAx",
+  "DuhaBa3gcm7NicwiS6TJiUJBNREDQefp4HrVmUtjgRoG",
+];
 
 const PASS_TXS = [
   { name: "Program Deploy", sig: "XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC" },
+  { name: "Program Upgrade (Stale-Arm MAX_ARM_WINDOW_SLOTS Fix)", sig: "5ox1xTeqmVLayxqhd4BLgncAfoGRk5iPBFkL3pbGfGukYxMfBKAVQ4BC45bwu8Bqx59Sap3sAdXWuib4MyUZSs6S" },
   { name: "pm-AMM Create FOMC Market (#264)", sig: "5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9" },
   { name: "pm-AMM Init Dynamic Gaussian Pool", sig: "3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8" },
   { name: "Atomic Drift Delegate + Register Policy", sig: "2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd" },
   { name: "Deep Pool (>70% YES) arm_protection PASS", sig: "24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh" },
   { name: "1-Click Atomic Revoke PASS", sig: "22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz" },
+  { name: "1-Tx 3-Step Gaussian Taper Ladder (1 Tx · 4 Ix)", sig: "4LK3PQ59YB4FXmkJxCfXCnrmDSxewxa1EywFjWHq7wPpRnKhqhGWuPjk4vmaUhVD9ji9y9yE8qLsk7HvUbvLEChU" },
 ];
 
 const REJECT_TXS = [
@@ -32,6 +39,8 @@ const REJECT_TXS = [
   { name: "Attack 3: Unauthorized Keeper Hijack", sig: "VqSCtTG6ZUu2RFgQYHLTFCTxeWCJ9x3wqAUKS5ALMs6xa7cAV6QpKrJbC4rRCw5eTNSLoom6H87VF2eERNakPGW", expect: "UnauthorizedCaller" },
   { name: "Attack 4: Flash-Loan Premature Exec", sig: "3MRoovtXyBDnYgbfo5wx7AsoUtwpKHmpgyXw6F1xenvs9jPc1YofyJRbGmY5RRDQ4cQ8hXss1ptwek59YnNhfrXC", expect: "ArmDelayNotSatisfied" },
   { name: "Attack 5: Pre-Signed Keeper Loses Revoke Race", sig: "36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS", expect: "AccountNotInitialized" },
+  { name: "Attack 6: Leaf-Drop Dynamic Liquidity-Decay Clock", sig: "mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs", expect: "LiquidityDecayClockNotReached" },
+  { name: "Attack 7: Non-Disableable Depth Gate (Audit M2)", sig: "NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne", expect: "InvalidDepthGate" },
 ];
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -90,7 +99,7 @@ async function main() {
 
   // 1. Live Accounts Check (single batched RPC call)
   const accts = (await rpc("getMultipleAccounts", [
-    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA],
+    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS],
     { encoding: "base64" },
   ])).value;
 
@@ -133,6 +142,16 @@ async function main() {
     "Live Standing ProtectionPolicy PDA",
     Boolean(policyBuf && accts[3].owner === PROGRAM_ID),
     `${POLICY_PDA} (${policyBuf ? policyBuf.length : 0} bytes)`
+  );
+
+  const ladderAlive = LADDER_PDAS.every((_, idx) => {
+    const a = accts[4 + idx];
+    return Boolean(a && a.owner === PROGRAM_ID && Buffer.from(a.data[0], "base64").length === 236);
+  });
+  check(
+    "Live Standing 3-Tranche Gaussian Taper Ladder PDAs (T10/T11/T12)",
+    ladderAlive,
+    `${LADDER_PDAS.map((p) => p.slice(0, 8)).join(" / ")} (3 x 236 bytes)`
   );
 
   console.log("\n--- Confirmed Positive Devnet Lifecycle Transactions ---");

@@ -14,6 +14,18 @@ const DRIFT_UPDATE_USER_DELEGATE_DISC = Uint8Array.from([139, 205, 141, 141, 113
 const PM_AMM_BUY_OUTCOME_DISC = Uint8Array.from([115, 202, 117, 135, 242, 211, 9, 175]);
 const PM_AMM_SWAP_DISC = Uint8Array.from([248, 198, 158, 145, 225, 117, 135, 200]);
 const SPL_TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+
+export function deriveAssociatedTokenAddress(
+  owner: PublicKey,
+  mint: PublicKey,
+  tokenProgram: PublicKey = SPL_TOKEN_PROGRAM_ID
+): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [owner.toBytes(), tokenProgram.toBytes(), mint.toBytes()],
+    ASSOCIATED_TOKEN_PROGRAM_ID
+  )[0];
+}
 
 function writeU16LE(out: Uint8Array, offset: number, val: number): number {
   out[offset] = val & 0xff;
@@ -214,6 +226,24 @@ export function buildAtomicRevokeTransaction(
     buildDriftUpdateUserDelegateIx(owner, subAccountId, PublicKey.default),
     buildRevokePolicyIx(owner, policyPda)
   );
+}
+
+/**
+ * Atomic 1-click multi-tranche revoke:
+ * Clears Drift subaccount delegate AND closes all armed Policy PDAs in a single Solana tx.
+ */
+export function buildMultiRevokeTransaction(
+  owner: PublicKey,
+  subAccountId: number,
+  policyPdas: PublicKey[]
+): Transaction {
+  const tx = new Transaction().add(
+    buildDriftUpdateUserDelegateIx(owner, subAccountId, PublicKey.default)
+  );
+  for (const pda of policyPdas) {
+    tx.add(buildRevokePolicyIx(owner, pda));
+  }
+  return tx;
 }
 
 export interface PmAmmHedgeTxParams {

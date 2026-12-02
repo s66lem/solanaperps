@@ -329,4 +329,30 @@ describe("ProtectionKeeperEngine safety invariants", () => {
     expect(t3.telemetry?.signature).toBe("ExecSig22222222");
     expect(execSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("forces fresh re-arm when armed_slot expires past MAX_ARM_WINDOW_SLOTS (blocks stale-arm flash-loan bypass)", async () => {
+    const armSpy = vi.fn(async () => ({ signature: "RearmSig33333333", armedSlot: 500 }));
+    const execSpy = vi.fn(async () => ({ signature: "ShouldNotFire", confirmedAtMs: Date.now() }));
+
+    const engine = new ProtectionKeeperEngine({
+      maxFeedStalenessMs: 5_000,
+      refetchAuthoritativeState: async () => ({
+        // Policy armed long ago at slot 100, current slot is 500 (> 100 + 4 + 150 = 254)
+        policy: makePolicy({ minArmSlots: 4, armedSlot: 100 }),
+        snapshot: makeSnapshot({ currentSlot: 500 }),
+      }),
+      submitArmProtection: armSpy,
+      submitExecuteProtection: execSpy,
+    });
+
+    const out = await engine.handleCandidateTick(
+      makePolicy({ minArmSlots: 4, armedSlot: 100 }),
+      makeSnapshot({ currentSlot: 500 })
+    );
+    expect(out.executed).toBe(false);
+    expect(out.armed).toBe(true);
+    expect(out.reason).toBe("STALE_ARM_REARMED_WAITING_DELAY");
+    expect(armSpy).toHaveBeenCalledTimes(1);
+    expect(execSpy).toHaveBeenCalledTimes(0);
+  });
 });

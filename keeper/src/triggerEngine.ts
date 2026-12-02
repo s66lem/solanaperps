@@ -91,6 +91,8 @@ export interface KeeperExecutorDeps {
   }) => Promise<{ signature: string; confirmedAtMs: number }>;
 }
 
+export const MAX_ARM_WINDOW_SLOTS = 150;
+
 /** Pure fail-closed trigger evaluator matching on-chain Policy Guardian PDA invariants. */
 export function evaluateTrigger(
   policy: WatchedPolicyConfig,
@@ -228,12 +230,15 @@ export class ProtectionKeeperEngine {
         return { executed: false, reason: `PRE_SUBMIT_ABORT:${freshCheck.reason}` };
       }
 
-      // H1: Two-phase anti-manipulation arming slot delay
+      // H1 + Stale-Arm Fix: Two-phase anti-manipulation arming slot window
+      // Mirrors on-chain `execute_protection`: [armedSlot + minArmSlots, armedSlot + minArmSlots + MAX_ARM_WINDOW_SLOTS]
       const minArmSlots = fresh.policy.minArmSlots ?? 0;
       const armedSlot = fresh.policy.armedSlot ?? 0;
       const currentSlot = fresh.snapshot.currentSlot ?? 0;
       if (minArmSlots > 0) {
-        if (armedSlot === 0) {
+        const armExpired =
+          armedSlot > 0 && currentSlot > armedSlot + minArmSlots + MAX_ARM_WINDOW_SLOTS;
+        if (armedSlot === 0 || armExpired) {
           if (!this.deps.submitArmProtection) {
             return { executed: false, reason: "MISSING_ARM_SUBMITTER" };
           }
@@ -242,7 +247,7 @@ export class ProtectionKeeperEngine {
             executed: false,
             armed: true,
             armSignature: armRes.signature,
-            reason: "ARMED_WAITING_DELAY",
+            reason: armExpired ? "STALE_ARM_REARMED_WAITING_DELAY" : "ARMED_WAITING_DELAY",
           };
         }
         if (currentSlot < armedSlot + minArmSlots) {

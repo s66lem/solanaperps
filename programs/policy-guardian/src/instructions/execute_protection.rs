@@ -2,7 +2,8 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
 
 use crate::constants::{
-    BPS_DENOMINATOR, DELEGATE_SEED, DRIFT_PROGRAM_ID, PM_AMM_PROGRAM_ID, POLICY_SEED,
+    BPS_DENOMINATOR, DELEGATE_SEED, DRIFT_PROGRAM_ID, MAX_ARM_WINDOW_SLOTS, PM_AMM_PROGRAM_ID,
+    POLICY_SEED,
 };
 use crate::drift::{
     build_place_and_take_reduce_only_ix, parse_drift_perp_market_oracle_price,
@@ -102,12 +103,18 @@ pub fn handler<'info>(
         );
     }
 
-    // 2. Audit H1: Two-phase slot-delay anti-flash-loan guard
+    // 2. Audit H1 + Stale-Arm Fix: Two-phase slot-delay anti-flash-loan window
+    // Requires BOTH `clock.slot >= armed_slot + min_arm_slots` (blocks same-slot flash loans)
+    // AND `clock.slot <= armed_slot + min_arm_slots + MAX_ARM_WINDOW_SLOTS` (blocks stale-arm bypass).
     if policy.min_arm_slots > 0 {
+        let ready_slot = policy.armed_slot.saturating_add(policy.min_arm_slots);
         require!(
-            policy.armed_slot > 0
-                && clock.slot >= policy.armed_slot.saturating_add(policy.min_arm_slots),
+            policy.armed_slot > 0 && clock.slot >= ready_slot,
             PolicyGuardianError::ArmDelayNotSatisfied
+        );
+        require!(
+            clock.slot <= ready_slot.saturating_add(MAX_ARM_WINDOW_SLOTS),
+            PolicyGuardianError::ArmWindowExpired
         );
     }
 

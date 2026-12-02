@@ -97,4 +97,7 @@ pub enum PolicyGuardianError {
 
     #[msg("Arithmetic overflow")]
     MathOverflow,
+
+    #[msg("Two-phase arm window expired (re-arm required to prevent stale-arm flash-loan bypass)")]
+    ArmWindowExpired,
 }
