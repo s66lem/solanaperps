@@ -8,6 +8,10 @@ pub const POLICY_SEED: &[u8] = b"policy";
 /// `["delegate", owner, drift_sub_account_id_le]`
 pub const DELEGATE_SEED: &[u8] = b"delegate";
 
+/// PDA seed for atomic 2-leg ratio-locked spread policies:
+/// `["spread", owner, drift_sub_account_id_le, leg_a_market_le, leg_b_market_le]`
+pub const SPREAD_SEED: &[u8] = b"spread";
+
 /// Drift Protocol v2 Program ID (identical on Devnet and Mainnet)
 pub const DRIFT_PROGRAM_ID: Pubkey = pubkey!("dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH");
 

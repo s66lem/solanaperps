@@ -106,4 +106,10 @@ pub enum PolicyGuardianError {
 
     #[msg("Missing secondary PREDICT pm-AMM pool/reserve accounts for 2-pool Gaussian Copula")]
     MissingSecondaryPoolAccounts,
+
+    #[msg("2-Leg spread exit aborted atomically: post-fill residual USD delta exceeded max_delta_drift_usdc")]
+    SpreadDeltaBreached,
+
+    #[msg("Invalid spread legs: leg_a and leg_b markets must be distinct with non-zero caps")]
+    InvalidSpreadLegs,
 }

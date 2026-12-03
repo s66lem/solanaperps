@@ -140,3 +140,49 @@ pub struct PolicyRevoked {
     pub was_executed: bool,
     pub revoked_at: i64,
 }
+
+/// Additive V3 PDA: Atomic 2-Leg Ratio-Locked Spread Exit Policy.
+/// Cuts BOTH `leg_a_market_index` and `leg_b_market_index` inside one Solana transaction
+/// and atomically reverts BOTH fills if partial fills breach `max_delta_drift_usdc`.
+#[account]
+#[derive(InitSpace)]
+pub struct SpreadPolicy {
+    pub owner: Pubkey,
+    /// Designated keeper or `Pubkey::default()` for permissionless cranking
+    pub keeper: Pubkey,
+    pub drift_user: Pubkey,
+    pub drift_sub_account_id: u16,
+    pub leg_a_market_index: u16,
+    pub leg_b_market_index: u16,
+    pub pm_amm_pool: Pubkey,
+    pub trigger_direction: TriggerDirection,
+    pub trigger_prob_bps: u16,
+    pub min_pool_collateral: u64,
+    pub min_executable_depth_usdg: u64,
+    pub leg_a_max_reduce_base: u64,
+    pub leg_b_max_reduce_base: u64,
+    pub max_slippage_bps: u16,
+    /// Max allowed residual USD imbalance `|leg_a_cut_usd - leg_b_cut_usd|` (6-dec USDC precision)
+    pub max_delta_drift_usdc: u64,
+    pub active: bool,
+    pub executed: bool,
+    pub executed_at: i64,
+    pub leg_a_reduced_base: u64,
+    pub leg_b_reduced_base: u64,
+    pub bump: u8,
+    pub delegate_bump: u8,
+}
+
+#[event]
+pub struct SpreadExecuted {
+    pub spread_policy: Pubkey,
+    pub owner: Pubkey,
+    pub keeper: Pubkey,
+    pub leg_a_market_index: u16,
+    pub leg_b_market_index: u16,
+    pub leg_a_reduced_base: u64,
+    pub leg_b_reduced_base: u64,
+    pub residual_delta_usdc: u64,
+    pub observed_prob_bps: u16,
+    pub executed_at: i64,
+}

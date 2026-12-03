@@ -134,6 +134,23 @@ pub mod mock_venue {
         Ok(())
     }
 
+    pub fn write_mock_drift_user_slot(
+        ctx: Context<WriteRawAccount>,
+        slot_index: u8,
+        market_index: u16,
+        base_asset_amount: i64,
+    ) -> Result<()> {
+        require!(slot_index < 8, MockVenueError::InvalidUserAccount);
+        let mut data = ctx.accounts.target.try_borrow_mut_data()?;
+        require!(data.len() >= DRIFT_USER_LEN, MockVenueError::AccountTooSmall);
+        let pos = USER_PERP_POSITIONS_OFFSET + (slot_index as usize) * 96;
+        data[pos + PERP_POS_BASE_ASSET_OFFSET..pos + PERP_POS_BASE_ASSET_OFFSET + 8]
+            .copy_from_slice(&base_asset_amount.to_le_bytes());
+        data[pos + PERP_POS_MARKET_INDEX_OFFSET..pos + PERP_POS_MARKET_INDEX_OFFSET + 2]
+            .copy_from_slice(&market_index.to_le_bytes());
+        Ok(())
+    }
+
     pub fn write_mock_pm_amm_pool(
         ctx: Context<WriteRawAccount>,
         yes_reserve: Pubkey,
@@ -214,9 +231,27 @@ pub mod mock_venue {
             MockVenueError::UnauthorizedDelegate
         );
 
-        let pos0 = USER_PERP_POSITIONS_OFFSET;
+        // Find matching perp position slot by params.market_index (supports multi-leg spread CPIs!)
+        let mut target_pos = USER_PERP_POSITIONS_OFFSET;
+        for i in 0..8usize {
+            let p = USER_PERP_POSITIONS_OFFSET + i * 96;
+            let idx = u16::from_le_bytes(
+                user_data[p + PERP_POS_MARKET_INDEX_OFFSET..p + PERP_POS_MARKET_INDEX_OFFSET + 2]
+                    .try_into()
+                    .unwrap(),
+            );
+            let b = i64::from_le_bytes(
+                user_data[p + PERP_POS_BASE_ASSET_OFFSET..p + PERP_POS_BASE_ASSET_OFFSET + 8]
+                    .try_into()
+                    .unwrap(),
+            );
+            if idx == params.market_index && b != 0 {
+                target_pos = p;
+                break;
+            }
+        }
         let current_base = i64::from_le_bytes(
-            user_data[pos0 + PERP_POS_BASE_ASSET_OFFSET..pos0 + PERP_POS_BASE_ASSET_OFFSET + 8]
+            user_data[target_pos + PERP_POS_BASE_ASSET_OFFSET..target_pos + PERP_POS_BASE_ASSET_OFFSET + 8]
                 .try_into()
                 .unwrap(),
         );
@@ -231,16 +266,9 @@ pub mod mock_venue {
                     DriftPositionDirection::Long => (current_base + delta).min(0),
                 }
             }
-            1 => {
-                // Adversarial mode 1: zero fill (exposure does not decrease)
-                current_base
-            }
-            2 => {
-                // Adversarial mode 2: flip position sign
-                -current_base / 2
-            }
+            1 => current_base,
+            2 => -current_base / 2,
             3 => {
-                // Adversarial mode 3: reduce 2x requested (exceeds cap)
                 let delta = (params.base_asset_amount as i64).saturating_mul(2);
                 match params.direction {
                     DriftPositionDirection::Short => (current_base - delta).max(0),
@@ -248,8 +276,19 @@ pub mod mock_venue {
                 }
             }
             4 => {
-                // Adversarial mode 4: 1% dust fill (tests Audit M1 InsufficientFillRatio)
                 let delta = ((params.base_asset_amount as i64) / 100).max(1);
+                match params.direction {
+                    DriftPositionDirection::Short => (current_base - delta).max(0),
+                    DriftPositionDirection::Long => (current_base + delta).min(0),
+                }
+            }
+            5 => {
+                // Adversarial mode 5: partial 20% fill on market_index != 0 (tests SpreadDeltaBreached!)
+                let delta = if params.market_index == 0 {
+                    params.base_asset_amount as i64
+                } else {
+                    ((params.base_asset_amount as i64) / 5).max(1)
+                };
                 match params.direction {
                     DriftPositionDirection::Short => (current_base - delta).max(0),
                     DriftPositionDirection::Long => (current_base + delta).min(0),
@@ -258,7 +297,7 @@ pub mod mock_venue {
             _ => current_base,
         };
 
-        user_data[pos0 + PERP_POS_BASE_ASSET_OFFSET..pos0 + PERP_POS_BASE_ASSET_OFFSET + 8]
+        user_data[target_pos + PERP_POS_BASE_ASSET_OFFSET..target_pos + PERP_POS_BASE_ASSET_OFFSET + 8]
             .copy_from_slice(&new_base.to_le_bytes());
 
         msg!(

@@ -32,9 +32,62 @@ export interface DecodedOnChainPolicy {
   cancelRestingOrders: boolean;
   isCopula: boolean;
   copulaCorrBps: number;
+  isSpread?: boolean;
+  legBMarketIndex?: number;
+  maxDeltaDriftUsdc?: number;
 }
 
 const POLICY_DISC = Buffer.from([162, 197, 49, 149, 67, 19, 145, 78]);
+const SPREAD_DISC = Buffer.from([56, 66, 157, 6, 5, 74, 217, 54]);
+
+function decodeSpreadAccount(pubkey: string, data: Buffer): DecodedOnChainPolicy | null {
+  if (data.length < 215 || !data.subarray(0, 8).equals(SPREAD_DISC)) return null;
+  const owner = new PublicKey(data.subarray(8, 40)).toBase58();
+  const keeper = new PublicKey(data.subarray(40, 72)).toBase58();
+  const driftUser = new PublicKey(data.subarray(72, 104)).toBase58();
+  const subAccountId = data.readUInt16LE(104);
+  const legA = data.readUInt16LE(106);
+  const legB = data.readUInt16LE(108);
+  const pmAmmPool = new PublicKey(data.subarray(110, 142)).toBase58();
+  const triggerDirection = data[142] === 0 ? "AboveOrEqual" : "BelowOrEqual";
+  const triggerProbPct = data.readUInt16LE(143) / 100;
+  const minCollateralUsdg = Number(data.readBigUInt64LE(145)) / 1e6;
+  const minDepthUsdg = Number(data.readBigUInt64LE(153)) / 1e6;
+  const maxReduceBase = Number(data.readBigUInt64LE(161)) / 1e9;
+  const maxSlippageBps = data.readUInt16LE(177);
+  const maxDeltaDriftUsdc = Number(data.readBigUInt64LE(179)) / 1e6;
+  const active = data[187] !== 0;
+  const executed = data[188] !== 0;
+
+  return {
+    pubkey,
+    owner,
+    keeper,
+    driftUser,
+    subAccountId,
+    perpMarketIndex: legA,
+    trancheId: 99,
+    pmAmmPool,
+    triggerDirection,
+    triggerProbPct,
+    minCollateralUsdg,
+    minDepthUsdg,
+    maxReduceBase,
+    maxSlippageBps,
+    minArmSlots: 0,
+    armedSlot: 0,
+    active,
+    executed,
+    permissionless: keeper === PublicKey.default.toBase58(),
+    crankBountySol: 0,
+    cancelRestingOrders: false,
+    isCopula: false,
+    copulaCorrBps: 0,
+    isSpread: true,
+    legBMarketIndex: legB,
+    maxDeltaDriftUsdc,
+  };
+}
 
 function decodePolicyAccount(pubkey: string, data: Buffer): DecodedOnChainPolicy | null {
   if (data.length < 236 || !data.subarray(0, 8).equals(POLICY_DISC)) return null;
@@ -98,8 +151,12 @@ export async function GET(req: NextRequest) {
     const ownerStr = searchParams.get("owner") || DEFAULT_OWNER;
     const ownerPk = new PublicKey(ownerStr);
 
+    const cacheHeaders = {
+      "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
+    };
+
     if (cachedPayload && cachedPayload.key === ownerStr && Date.now() - cachedPayload.ts < 15_000) {
-      return NextResponse.json(cachedPayload.data);
+      return NextResponse.json(cachedPayload.data, { headers: cacheHeaders });
     }
 
     const conn = new Connection(DEVNET_RPC, "confirmed");
@@ -127,7 +184,7 @@ export async function GET(req: NextRequest) {
         : null;
 
     const policies: DecodedOnChainPolicy[] = rawPolicies
-      .map((a) => decodePolicyAccount(a.pubkey.toBase58(), a.account.data))
+      .map((a) => decodePolicyAccount(a.pubkey.toBase58(), a.account.data) ?? decodeSpreadAccount(a.pubkey.toBase58(), a.account.data))
       .filter((p): p is DecodedOnChainPolicy => p !== null)
       .sort((a, b) => a.trancheId - b.trancheId);
 
@@ -146,7 +203,7 @@ export async function GET(req: NextRequest) {
     };
 
     cachedPayload = { key: ownerStr, ts: Date.now(), data: payload };
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, { headers: cacheHeaders });
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || "Failed to fetch live Devnet state" },

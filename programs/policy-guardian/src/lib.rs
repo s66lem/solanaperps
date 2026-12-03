@@ -48,4 +48,26 @@ pub mod policy_guardian {
     pub fn revoke_policy(ctx: Context<RevokePolicy>) -> Result<()> {
         instructions::revoke_policy::handler(ctx)
     }
+
+    /// Additive V3: Register an atomic 2-leg ratio-locked spread exit policy (e.g. +SOL / -ETH).
+    pub fn register_spread_policy(
+        ctx: Context<RegisterSpreadPolicy>,
+        args: RegisterSpreadPolicyArgs,
+    ) -> Result<()> {
+        instructions::spread_policy::register_handler(ctx, args)
+    }
+
+    /// Additive V3: Execute both reduce-only IOC legs in one Solana tx, reverting BOTH fills
+    /// atomically (`SpreadDeltaBreached`) if partial fills break residual dollar-delta tolerance.
+    pub fn execute_spread_protection<'info>(
+        ctx: Context<'_, '_, '_, 'info, ExecuteSpreadProtection<'info>>,
+        args: ExecuteSpreadProtectionArgs,
+    ) -> Result<()> {
+        instructions::spread_policy::execute_handler(ctx, args)
+    }
+
+    /// Additive V3: Close SpreadPolicy PDA and reclaim rent to owner.
+    pub fn revoke_spread_policy(ctx: Context<RevokeSpreadPolicy>) -> Result<()> {
+        instructions::spread_policy::revoke_handler(ctx)
+    }
 }

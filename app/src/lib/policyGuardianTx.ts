@@ -9,6 +9,8 @@ import { DRIFT_PROGRAM_ID, PM_AMM_PROGRAM_ID, POLICY_GUARDIAN_PROGRAM_ID } from 
 const REGISTER_POLICY_DISC = Uint8Array.from([62, 66, 167, 36, 252, 227, 38, 132]);
 const ARM_PROTECTION_DISC = Uint8Array.from([45, 176, 193, 47, 192, 86, 35, 24]);
 const REVOKE_POLICY_DISC = Uint8Array.from([49, 221, 179, 43, 154, 148, 35, 4]);
+const REGISTER_SPREAD_POLICY_DISC = Uint8Array.from([82, 158, 8, 150, 128, 124, 176, 37]);
+const REVOKE_SPREAD_POLICY_DISC = Uint8Array.from([228, 33, 230, 198, 216, 162, 180, 148]);
 const DRIFT_UPDATE_USER_DELEGATE_DISC = Uint8Array.from([139, 205, 141, 141, 113, 36, 94, 187]);
 // Verified sha256("global:cancel_orders")[0..8] for Drift v2 Re-Entry Lockout
 const DRIFT_CANCEL_ORDERS_DISC = Uint8Array.from([238, 225, 95, 158, 227, 103, 8, 194]);
@@ -375,4 +377,94 @@ export function buildPmAmmBuyOutcomeHedgeTx(params: PmAmmHedgeTxParams): Transac
   });
 
   return new Transaction().add(buyIx, swapIx);
+}
+
+export function deriveSpreadPolicyPda(
+  owner: PublicKey,
+  subAccountId: number,
+  legAMarketIndex: number,
+  legBMarketIndex: number
+): PublicKey {
+  const sub = new Uint8Array(2);
+  writeU16LE(sub, 0, subAccountId);
+  const legA = new Uint8Array(2);
+  writeU16LE(legA, 0, legAMarketIndex);
+  const legB = new Uint8Array(2);
+  writeU16LE(legB, 0, legBMarketIndex);
+  return PublicKey.findProgramAddressSync(
+    [new TextEncoder().encode("spread"), owner.toBytes(), sub, legA, legB],
+    POLICY_GUARDIAN_PROGRAM_ID
+  )[0];
+}
+
+export interface RegisterSpreadPolicyParams {
+  owner: PublicKey;
+  keeper: PublicKey;
+  pmAmmPool: PublicKey;
+  driftSubAccountId: number;
+  legAMarketIndex: number;
+  legBMarketIndex: number;
+  triggerDirection: "AboveOrEqual" | "BelowOrEqual";
+  triggerProbBps: number;
+  minPoolCollateralRaw: bigint;
+  minExecutableDepthRaw: bigint;
+  legAMaxReduceBase: bigint;
+  legBMaxReduceBase: bigint;
+  maxSlippageBps: number;
+  maxDeltaDriftUsdcRaw: bigint;
+}
+
+/** Builds V3 `policy_guardian::register_spread_policy` for atomic 2-leg ratio-locked exit. */
+export function buildRegisterSpreadPolicyIx(params: RegisterSpreadPolicyParams): TransactionInstruction {
+  const spreadPda = deriveSpreadPolicyPda(
+    params.owner,
+    params.driftSubAccountId,
+    params.legAMarketIndex,
+    params.legBMarketIndex
+  );
+  const delegatePda = deriveDelegatePda(params.owner, params.driftSubAccountId);
+  const driftUserPda = deriveDriftUserPda(params.owner, params.driftSubAccountId);
+
+  // 8 (disc) + 2 + 2 + 2 + 32 + 1 + 2 + 8 + 8 + 8 + 8 + 2 + 8 = 91 bytes
+  const data = new Uint8Array(91);
+  data.set(REGISTER_SPREAD_POLICY_DISC, 0);
+  let o = 8;
+  o = writeU16LE(data, o, params.driftSubAccountId);
+  o = writeU16LE(data, o, params.legAMarketIndex);
+  o = writeU16LE(data, o, params.legBMarketIndex);
+  data.set(params.keeper.toBytes(), o);
+  o += 32;
+  data[o++] = params.triggerDirection === "AboveOrEqual" ? 0 : 1;
+  o = writeU16LE(data, o, params.triggerProbBps);
+  o = writeU64LE(data, o, params.minPoolCollateralRaw);
+  o = writeU64LE(data, o, params.minExecutableDepthRaw);
+  o = writeU64LE(data, o, params.legAMaxReduceBase);
+  o = writeU64LE(data, o, params.legBMaxReduceBase);
+  o = writeU16LE(data, o, params.maxSlippageBps);
+  writeU64LE(data, o, params.maxDeltaDriftUsdcRaw);
+
+  return new TransactionInstruction({
+    programId: POLICY_GUARDIAN_PROGRAM_ID,
+    keys: [
+      { pubkey: params.owner, isSigner: true, isWritable: true },
+      { pubkey: spreadPda, isSigner: false, isWritable: true },
+      { pubkey: delegatePda, isSigner: false, isWritable: false },
+      { pubkey: driftUserPda, isSigner: false, isWritable: false },
+      { pubkey: params.pmAmmPool, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(data),
+  });
+}
+
+/** Builds V3 `policy_guardian::revoke_spread_policy` (closes SpreadPolicy PDA, returns rent). */
+export function buildRevokeSpreadPolicyIx(owner: PublicKey, spreadPda: PublicKey): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: POLICY_GUARDIAN_PROGRAM_ID,
+    keys: [
+      { pubkey: owner, isSigner: true, isWritable: true },
+      { pubkey: spreadPda, isSigner: false, isWritable: true },
+    ],
+    data: Buffer.from(REVOKE_SPREAD_POLICY_DISC),
+  });
 }

@@ -28,6 +28,9 @@ import {
 import { CandlePoint, TaperChartSvg } from "@/components/TaperChartSvg";
 import { GaussianCurveSvg } from "@/components/GaussianCurveSvg";
 import { LatencySparklineSvg } from "@/components/LatencySparklineSvg";
+import { DeskCommandBar } from "@/components/DeskCommandBar";
+import { LiveDevnetTable } from "@/components/LiveDevnetTable";
+import { DevnetProofDrawer } from "@/components/DevnetProofDrawer";
 
 const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((m) => m.WalletMultiButton),
@@ -578,13 +581,39 @@ export default function TaperTerminalPage() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCmdOpen((v) => !v);
-      } else if (e.key === "Escape" && cmdOpen) {
+        return;
+      }
+      if (e.key === "Escape" && cmdOpen) {
         setCmdOpen(false);
+        return;
+      }
+      if (cmdOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      const k = e.key.toLowerCase();
+      if (k === "/") {
+        e.preventDefault();
+        setCmdOpen(true);
+      } else if (k === "1" || k === "2" || k === "3") {
+        const targetMkt: MarketSymbol = k === "1" ? "SOL-PERP" : k === "2" ? "BTC-PERP" : "ETH-PERP";
+        const match = rules.find((r) => r.market === targetMkt);
+        if (match) selectRule(match);
+      } else if (k === "s") {
+        setTicketTab("protect");
+      } else if (k === "l") {
+        setTicketTab("ladder");
+      } else if (k === "c") {
+        setTicketTab("protect");
+        setCopulaEnabled((v) => !v);
+      } else if (k === "d") {
+        setBottomTab("triggers");
+        setShowLiveDevnetTable((v) => !v);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cmdOpen]);
+  }, [cmdOpen, rules]);
 
   function selectRule(rule: StandingRule) {
     setSelectedRuleId(rule.id);
@@ -1414,7 +1443,7 @@ export default function TaperTerminalPage() {
           <button
             type="button"
             onClick={() => setCmdOpen(true)}
-            title="Desk Command Bar (Cmd+K / Ctrl+K)"
+            title="Desk Command Bar (⌘K or /) · Hotkeys: 1/2/3 Market · S Safe · L Ladder · C Copula · D Devnet PDAs"
             className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#141821] border border-[#232936] hover:border-[#3E485C] font-mono-num text-[11px] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
           >
             <span>⌘K</span>
@@ -1729,64 +1758,7 @@ export default function TaperTerminalPage() {
                   {/* Desktop institutional blotter (toggleable to Live On-Chain Devnet PDAs) */}
                   <div className="hidden md:block overflow-x-auto">
                     {showLiveDevnetTable && devnetState ? (
-                      <table className="w-full text-left border-collapse text-[12px]">
-                        <thead>
-                          <tr className="border-b border-[#181C25] text-[10.5px] text-[#5E6673] uppercase tracking-[0.04em]">
-                            <th className="py-2.5 pl-4 pr-3 font-medium">Live Devnet PDA</th>
-                            <th className="py-2.5 px-3 font-medium">Trigger / Min Depth</th>
-                            <th className="py-2.5 px-3 font-medium">Reduce Cap</th>
-                            <th className="py-2.5 px-3 font-medium">Mode / Copula</th>
-                            <th className="py-2.5 px-3 font-medium">Crank Bounty</th>
-                            <th className="py-2.5 pl-3 pr-4 text-right font-medium">Explorer</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#151922] font-mono-num">
-                          {devnetState.policies.map((p) => (
-                            <tr key={p.pubkey} className="hover:bg-[#12161E]">
-                              <td className="py-2 pl-4 pr-3 whitespace-nowrap text-[#EAECEF]">
-                                <span className="text-[#0ECB81] mr-1.5">T{p.trancheId}</span>
-                                {p.pubkey.slice(0, 8)}…{p.pubkey.slice(-6)}
-                              </td>
-                              <td className="py-2 px-3 whitespace-nowrap text-[#EAECEF]">
-                                ≥{p.triggerProbPct}%{" "}
-                                <span className="text-[#5E6673]">min ${p.minDepthUsdg ?? 150}</span>
-                              </td>
-                              <td className="py-2 px-3 whitespace-nowrap text-[#EAECEF]">
-                                -{p.maxReduceBase} SOL
-                              </td>
-                              <td className="py-2 px-3 whitespace-nowrap">
-                                <span className={p.isCopula ? "text-[#60A5FA]" : "text-[#848E9C]"}>
-                                  {p.isCopula
-                                    ? `Copula 2× (ρ=${((p.copulaCorrBps ?? 0) / 10000).toFixed(2)})`
-                                    : "Single Pool"}
-                                </span>
-                                {p.cancelRestingOrders && (
-                                  <span className="ml-1.5 text-[10.5px] text-[#0ECB81]">· Lockout</span>
-                                )}
-                              </td>
-                              <td className="py-2 px-3 whitespace-nowrap">
-                                {p.permissionless ? (
-                                  <span className="text-[#0ECB81]">
-                                    {(p.crankBountySol ?? 0).toFixed(4)}◎ Open
-                                  </span>
-                                ) : (
-                                  <span className="text-[#5E6673]">Owner-Keyed</span>
-                                )}
-                              </td>
-                              <td className="py-2 pl-3 pr-4 text-right whitespace-nowrap">
-                                <a
-                                  href={`https://explorer.solana.com/address/${p.pubkey}?cluster=devnet`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-[#60A5FA] hover:underline"
-                                >
-                                  Inspect ↗
-                                </a>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                      <LiveDevnetTable policies={devnetState.policies} />
                     ) : (
                     <table className="w-full text-left border-collapse text-[12px]">
                       <thead>
@@ -2062,40 +2034,10 @@ export default function TaperTerminalPage() {
                   </div>
 
                   {showTxProof ? (
-                    <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#1C222E] font-mono-num text-[10.5px] space-y-1.5 text-[#848E9C]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[#EAECEF] font-medium">
-                          On-Chain Devnet Attack-Rejection Matrix (9/9 Blocked On-Chain)
-                        </span>
-                        <span className="text-[#0ECB81]">pnpm verify · 36/36 PASS</span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {[
-                          { label: "Thin Spoof (6028) ↗", tx: "4QwKByBSnvdus12Usb7hS8wkJzrfdgXY3e1gGV4fXbj8o6Rd3eBFKadgEXZUYH3mBbiZ79XFvsqdUVRUafFTXgLo" },
-                          { label: "Expired Pool (6024) ↗", tx: "4PwVY6RC22nA8kCCoyzMekbhEAeoVSWnLPULPn5tLwQu71TtWV3CF2kb3bX2ZWaZ7cC8K2XMs1LuGgtrXphdT8gg" },
-                          { label: "Hijack Keeper (6010) ↗", tx: "VqSCtTG6ZUu2RFgQYHLTFCTxeWCJ9x3wqAUKS5ALMs6xa7cAV6QpKrJbC4rRCw5eTNSLoom6H87VF2eERNakPGW" },
-                          { label: "Flash-Loan Arm (6009) ↗", tx: "3MRoovtXyBDnYgbfo5wx7AsoUtwpKHmpgyXw6F1xenvs9jPc1YofyJRbGmY5RRDQ4cQ8hXss1ptwek59YnNhfrXC" },
-                          { label: "Revoke Race Won (3012) ↗", tx: "36duaWjGML8u9hkKeoiwaNYfoDqZjXmMLf66orqAiJvcTaEmaBvroRd631KyuAnL3wNoFEfirjvtcKh79u339UMS" },
-                          { label: "Leaf-Drop Decay (6029) ↗", tx: "mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs" },
-                          { label: "Zero-Depth Gate (6002) ↗", tx: "NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne" },
-                          { label: "Copula Thin Leg (6028) ↗", tx: "HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg" },
-                          { label: "Copula <65% (6030) ↗", tx: "V6Uxj4GT9G8Hn5y1ruQW4mZXFTCxXYbxFDULUndq3fbQPWxY1WXDZByx5FBZs1DdyzbDG9cgHWBYJ2D9pSQz3cK" },
-                        ].map((item) => (
-                          <a
-                            key={item.label}
-                            href={`https://explorer.solana.com/tx/${item.tx}?cluster=devnet`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="px-2 py-1 rounded bg-[#12161E] border border-[#F6465D]/35 text-[#F6465D] hover:border-[#F6465D]"
-                          >
-                            {item.label}
-                          </a>
-                        ))}
-                      </div>
-                      <div className="text-[#687282] truncate">
-                        Atomic Bundle: Ix0 drift::update_user_delegate ({activePdas.delegatePda.slice(0, 10)}…) + Ix1 register_policy ({activePdas.policyPda.slice(0, 10)}…)
-                      </div>
-                    </div>
+                    <DevnetProofDrawer
+                      delegatePda={activePdas.delegatePda}
+                      policyPda={activePdas.policyPda}
+                    />
                   ) : (
                     <ul className="divide-y divide-[#151922] text-[12px]">
                       {auditLog.slice(0, 4).map((entry) => (
@@ -2868,104 +2810,17 @@ export default function TaperTerminalPage() {
         </aside>
       </main>
 
-      {/* Power-User Desk Command Bar (Cmd+K / Ctrl+K) + Live Any-Wallet Devnet PDA Inspector */}
-      {cmdOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center pt-20 px-4"
-          onClick={() => setCmdOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-[8px] bg-[#0E1117] border border-[#2B3240] shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                runDeskCommand(cmdInput);
-              }}
-              className="flex items-center gap-2 px-3.5 py-2.5 border-b border-[#1E232D]"
-            >
-              <span className="font-mono-num text-[11px] text-[#0ECB81]">⌘K</span>
-              <input
-                autoFocus
-                type="text"
-                value={cmdInput}
-                onChange={(e) => setCmdInput(e.target.value)}
-                placeholder="arm sol 70 4.5  ·  ladder  ·  copula  ·  inspect <pubkey>  ·  revoke"
-                className="flex-1 bg-transparent text-[13px] font-mono-num text-[#EAECEF] placeholder:text-[#5E6673] focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="px-2.5 py-1 rounded-[4px] bg-[#1A202B] text-[11px] font-mono-num text-[#0ECB81] hover:bg-[#232B3A] cursor-pointer"
-              >
-                Run
-              </button>
-            </form>
-
-            <div className="p-3 space-y-2.5 text-[11.5px] font-mono-num">
-              <div className="grid grid-cols-2 gap-1.5">
-                {[
-                  { label: "Arm SOL ≥70% (-4.5 SOL)", cmd: "arm sol 70 4.5" },
-                  { label: "Open 3-Step Gaussian Ladder", cmd: "ladder" },
-                  { label: "Enable 2-Pool Gaussian Copula", cmd: "copula" },
-                  { label: "Inspect Live Devnet PDAs", cmd: "inspect 93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu" },
-                  { label: "Simulate Thin-Pool Spoof (6028)", cmd: "thin" },
-                  { label: "Copy Solana Blink Action URL", cmd: "blink" },
-                ].map((q) => (
-                  <button
-                    key={q.label}
-                    type="button"
-                    onClick={() => {
-                      setCmdInput(q.cmd);
-                      runDeskCommand(q.cmd);
-                    }}
-                    className="text-left px-2.5 py-1.5 rounded-[5px] bg-[#141821] border border-[#1E2533] hover:border-[#3E485C] text-[#C6CDD8] hover:text-[#EAECEF] cursor-pointer"
-                  >
-                    {q.label}
-                  </button>
-                ))}
-              </div>
-
-              {inspectedWallet && (
-                <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#232936] space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#EAECEF]">
-                      Devnet Wallet {inspectedWallet.owner.slice(0, 6)}…{inspectedWallet.owner.slice(-4)}
-                    </span>
-                    <span className={inspectedWallet.delegateBound ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                      {inspectedWallet.activePoliciesCount} PDAs · Delegate {inspectedWallet.delegateBound ? "Bound" : "Unbound"}
-                    </span>
-                  </div>
-                  <div className="max-h-36 overflow-y-auto space-y-1">
-                    {inspectedWallet.policies.map((p) => (
-                      <div key={p.pubkey} className="flex items-center justify-between text-[10.5px] text-[#848E9C]">
-                        <span>
-                          T{p.trancheId} ({p.pubkey.slice(0, 6)}…) ≥{p.triggerProbPct}% · -{p.maxReduceBase} SOL
-                        </span>
-                        <span className="text-[#60A5FA]">
-                          {p.isCopula ? "Copula 2×" : "Single"}
-                          {p.permissionless ? ` · ${p.crankBountySol ?? 0}◎` : ""}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {telemetry.polymarketRef && (
-                <div className="pt-2 border-t border-[#1A1F29] flex items-center justify-between text-[10.5px] text-[#687282]">
-                  <span>Cross-Venue Basis (PREDICT vs Polymarket)</span>
-                  <span className="text-[#EAECEF]">
-                    PREDICT {(displayProb * 100).toFixed(1)}% vs Poly {(telemetry.polymarketRef.probYes * 100).toFixed(1)}% (
-                    {Math.round((displayProb - telemetry.polymarketRef.probYes) * 10000) >= 0 ? "+" : ""}
-                    {Math.round((displayProb - telemetry.polymarketRef.probYes) * 10000)} bps)
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Power-User Desk Command Bar (Cmd+K / Ctrl+K / '/') + Live Any-Wallet Devnet PDA Inspector */}
+      <DeskCommandBar
+        open={cmdOpen}
+        cmdInput={cmdInput}
+        onCmdInputChange={setCmdInput}
+        onClose={() => setCmdOpen(false)}
+        onRunCommand={runDeskCommand}
+        inspectedWallet={inspectedWallet}
+        displayProb={displayProb}
+        polymarketRef={telemetry.polymarketRef}
+      />
     </div>
   );
 }

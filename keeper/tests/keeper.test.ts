@@ -10,11 +10,14 @@ import {
   sizeEventHedge,
 } from "../src/pmAmmMath.js";
 import {
+  evaluateFundingCliffGuard,
   evaluateTrigger,
   LiveMarketSnapshot,
   ProtectionKeeperEngine,
   WatchedPolicyConfig,
 } from "../src/triggerEngine.js";
+import { fetchDlobMakerAccounts } from "../src/dlobRouter.js";
+import { dispatchKeeperAlert } from "../src/alerts.js";
 import { OrbitFlareWsStream } from "../src/wsStream.js";
 
 const SCALE = 1_000_000_000_000n;
@@ -354,5 +357,85 @@ describe("ProtectionKeeperEngine safety invariants", () => {
     expect(out.reason).toBe("STALE_ARM_REARMED_WAITING_DELAY");
     expect(armSpy).toHaveBeenCalledTimes(1);
     expect(execSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it("trims adverse hourly Drift funding ONLY in pm-AMM dead band and refuses to flatten confirmed squeezes", () => {
+    // Long paying +7.5 bps/hr with 12 slots to settlement and pm-AMM stuck at 52% -> trims 50% carry
+    const trim = evaluateFundingCliffGuard({
+      perpBaseAssetAmount: 10_000_000_000n,
+      predictedHourlyFundingBps: 7.5,
+      slotsUntilFunding: 12,
+      pmAmmProbBps: 5200,
+      maxReduceBase: 6_000_000_000n,
+    });
+    expect(trim.shouldTrimCarry).toBe(true);
+    expect(trim.reason).toBe("TRIM_ADVERSE_CARRY");
+    expect(trim.trimBase).toBe(5_000_000_000n);
+
+    // Same adverse funding, but pm-AMM broke out to 82% YES -> refuse to flatten winning directional squeeze!
+    const keep = evaluateFundingCliffGuard({
+      perpBaseAssetAmount: 10_000_000_000n,
+      predictedHourlyFundingBps: 7.5,
+      slotsUntilFunding: 12,
+      pmAmmProbBps: 8200,
+      maxReduceBase: 6_000_000_000n,
+    });
+    expect(keep.shouldTrimCarry).toBe(false);
+    expect(keep.reason).toBe("EVENT_CONFIRMED_KEEP_INVENTORY");
+  });
+
+  it("extracts resting DLOB maker User/UserStats accounts and fails soft to vAMM on error", async () => {
+    const makerPk = PublicKey.unique().toBase58();
+    const authPk = PublicKey.unique().toBase58();
+    const mockFetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        bids: [{ price: "72000000", size: "5000000000", sources: [{ user: makerPk, authority: authPk }] }],
+      }),
+    })) as any;
+
+    const routed = await fetchDlobMakerAccounts({
+      marketName: "SOL-PERP",
+      sideToHit: "bids",
+      fetchImpl: mockFetch,
+    });
+    expect(routed.makers).toHaveLength(1);
+    expect(routed.remainingAccounts).toHaveLength(2);
+    expect(routed.remainingAccounts[0].pubkey.toBase58()).toBe(makerPk);
+
+    // Fails soft when DLOB unreachable
+    const empty = await fetchDlobMakerAccounts({
+      marketName: "SOL-PERP",
+      sideToHit: "bids",
+      fetchImpl: vi.fn(async () => {
+        throw new Error("timeout");
+      }) as any,
+    });
+    expect(empty.remainingAccounts).toHaveLength(0);
+  });
+
+  it("dispatches formatted Discord/JSON keeper alerts without blocking execution on failure", async () => {
+    const sentBodies: string[] = [];
+    const okFetch = vi.fn(async (_url: string, init?: any) => {
+      sentBodies.push(String(init?.body || ""));
+      return { ok: true, status: 204 };
+    }) as any;
+
+    const res = await dispatchKeeperAlert({
+      webhookUrl: "https://discord.com/api/webhooks/123/abc",
+      payload: {
+        kind: "SPREAD_EXECUTED",
+        market: "SOL/ETH",
+        policyPda: "7B3Qez2pYvwoeczUhb5rQb1RRRntPMGyocxKgUcWajSw",
+        observedProbPct: 78.5,
+        depthUsdg: 435,
+        txSig: "3Z2XNzvdJaEY",
+        detail: "Ratio-locked 2-leg exit (-2 SOL / +0.10 ETH)",
+      },
+      fetchImpl: okFetch,
+    });
+    expect(res.delivered).toBe(true);
+    expect(sentBodies[0]).toContain("2-Leg Ratio-Locked Spread Cut");
+    expect(sentBodies[0]).toContain("explorer.solana.com/tx/3Z2XNzvdJaEY");
   });
 });

@@ -4,6 +4,7 @@ import http from "http";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { OrbitFlareWsStream } from "./wsStream.js";
 import { evaluatePoolQuote, parsePmAmmPool, parseSplTokenAmount } from "./pmAmmMath.js";
+import { dispatchKeeperAlert } from "./alerts.js";
 
 function loadEnvFile(filePath: string): Record<string, string> {
   if (!fs.existsSync(filePath)) return {};
@@ -60,6 +61,7 @@ interface TelemetryState {
 }
 
 const POLICY_DISC = Buffer.from([162, 197, 49, 149, 67, 19, 145, 78]);
+const SPREAD_DISC = Buffer.from([56, 66, 157, 6, 5, 74, 217, 54]);
 
 async function runPermissionlessScanner(devnetRpcUrl: string) {
   const conn = new Connection(devnetRpcUrl, "confirmed");
@@ -114,8 +116,42 @@ async function runPermissionlessScanner(devnetRpcUrl: string) {
       `[T${String(p.trancheId).padStart(2, "0")}] ${p.pda} | >=${p.triggerProbPct}% | -${p.maxReduceSol} SOL | minDepth=$${p.minDepthUsdg} | ${p.status} | ${flags}`
     );
   }
+  const spreads = accts
+    .filter((a) => a.account.data.length >= 215 && a.account.data.subarray(0, 8).equals(SPREAD_DISC))
+    .map((a) => {
+      const d = a.account.data;
+      const keeper = new PublicKey(d.subarray(40, 72)).toBase58();
+      const legA = d.readUInt16LE(106);
+      const legB = d.readUInt16LE(108);
+      const triggerProbPct = d.readUInt16LE(143) / 100;
+      const minDepthUsdg = Number(d.readBigUInt64LE(153)) / 1e6;
+      const legACut = Number(d.readBigUInt64LE(161)) / 1e9;
+      const legBCut = Number(d.readBigUInt64LE(169)) / 1e9;
+      const maxDeltaUsdc = Number(d.readBigUInt64LE(179)) / 1e6;
+      const active = d[187] !== 0;
+      const executed = d[188] !== 0;
+      return {
+        pda: a.pubkey.toBase58(),
+        legA,
+        legB,
+        triggerProbPct,
+        minDepthUsdg,
+        legACut,
+        legBCut,
+        maxDeltaUsdc,
+        permissionless: keeper === PublicKey.default.toBase58(),
+        status: executed ? "EXECUTED" : active ? "STANDING" : "INACTIVE",
+      };
+    });
+
+  for (const s of spreads) {
+    console.log(
+      `[SPREAD] ${s.pda} | >=${s.triggerProbPct}% | legs(${s.legA}/${s.legB}) -${s.legACut}/-${s.legBCut} | maxDelta<=$${s.maxDeltaUsdc} | minDepth=$${s.minDepthUsdg} | ${s.status} | ${s.permissionless ? "PERMISSIONLESS" : "Owner-Keyed"} | V3 Atomic 2-Leg`
+    );
+  }
+
   console.log(
-    `\nDiscovered ${policies.length} live Devnet Policy PDAs (${policies.filter((p) => p.permissionless).length} permissionless, ${totalBountySol.toFixed(4)} SOL total escrowed crank bounties).\n`
+    `\nDiscovered ${policies.length + spreads.length} live Devnet PDAs (${policies.length} ProtectionPolicy + ${spreads.length} V3 SpreadPolicy; ${policies.filter((p) => p.permissionless).length + spreads.filter((s) => s.permissionless).length} permissionless, ${totalBountySol.toFixed(4)} SOL total escrowed crank bounties).\n`
   );
 }
 
@@ -167,6 +203,20 @@ async function runAutonomousWatcher(devnetRpcUrl: string) {
             depthUsdg: Number(quote.executableDepthUsdg.toFixed(2)),
           })
         );
+        const webhookUrl = env("ALERT_WEBHOOK_URL");
+        if (webhookUrl) {
+          await dispatchKeeperAlert({
+            webhookUrl,
+            payload: {
+              kind: quote.executableDepthUsdg < 150 ? "THIN_SPOOF_BLOCKED" : "POLICY_ARMED",
+              market: "SOL-PERP",
+              policyPda: activePolicies[0]?.pda ?? poolStr,
+              observedProbPct: quote.probYes * 100,
+              depthUsdg: quote.executableDepthUsdg,
+              detail: `Live WS reserve re-verified in ${Date.now() - t0}ms`,
+            },
+          });
+        }
       },
       "confirmed"
     );

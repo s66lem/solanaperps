@@ -266,8 +266,11 @@ fn fp_sqrt(a: u128) -> Result<u128> {
     let n = a
         .checked_mul(PM_AMM_SCALE)
         .ok_or(PolicyGuardianError::MathOverflow)?;
-    let mut x = n;
-    let mut y = (x + 1) / 2;
+    // Tight bit-length initial guess: converges in 4-6 iterations (~5x fewer SBF u128 divs)
+    let bits = 128 - n.leading_zeros();
+    let shift = (bits + 1) / 2;
+    let mut x = if shift >= 128 { u128::MAX } else { 1u128 << shift };
+    let mut y = (x + n / x) / 2;
     while y < x {
         x = y;
         y = (x + n / x) / 2;

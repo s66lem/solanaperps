@@ -53,7 +53,7 @@ jobs:
       - run: pnpm build
 
   devnet-live-verify:
-    name: Live Public Solana Devnet Verifier (36/36)
+    name: Live Public Solana Devnet Verifier (42/42)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -288,26 +288,33 @@ export async function GET() {
     }
   }
 
-  return NextResponse.json({
-    provider: usingOrbitFlare ? "OrbitFlare Mainnet" : "Public Mainnet RPC",
-    orbitflareOk,
-    slot,
-    feedLatencyMs,
-    markets: {
-      SOL: solPriceUsd,
-      BTC: btcPriceUsd,
-      ETH: ethPriceUsd,
+  return NextResponse.json(
+    {
+      provider: usingOrbitFlare ? "OrbitFlare Mainnet" : "Public Mainnet RPC",
+      orbitflareOk,
+      slot,
+      feedLatencyMs,
+      markets: {
+        SOL: solPriceUsd,
+        BTC: btcPriceUsd,
+        ETH: ethPriceUsd,
+      },
+      devnetPool,
+      devnetPools,
+      polymarketRef: {
+        probYes: polymarketRef.probYes,
+        title: polymarketRef.title,
+        live: polymarketRef.live,
+      },
+      policyGuardianProgramId: "EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc",
+      pmAmmProgramId: "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV",
+      driftProgramId: "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH",
+      timestamp: Date.now(),
     },
-    devnetPool,
-    devnetPools,
-    polymarketRef: {
-      probYes: polymarketRef.probYes,
-      title: polymarketRef.title,
-      live: polymarketRef.live,
-    },
-    policyGuardianProgramId: "EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc",
-    pmAmmProgramId: "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV",
-    driftProgramId: "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH",
-    timestamp: Date.now(),
-  });
+    {
+      headers: {
+        "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
+      },
+    }
+  );
 }

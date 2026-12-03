@@ -130,7 +130,7 @@ export function buildExecuteProtectionIx(params: {
   return new TransactionInstruction({
     programId: params.policyProgramId,
     keys: [
-      { pubkey: params.keeper, isSigner: true, isWritable: false },
+      { pubkey: params.keeper, isSigner: true, isWritable: true },
       { pubkey: params.policy, isSigner: false, isWritable: true },
       { pubkey: params.delegateAuthority, isSigner: false, isWritable: false },
       { pubkey: params.pmAmmPool, isSigner: false, isWritable: false },

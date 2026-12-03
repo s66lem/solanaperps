@@ -93,6 +93,70 @@ export interface KeeperExecutorDeps {
 
 export const MAX_ARM_WINDOW_SLOTS = 150;
 
+export interface FundingCliffDecision {
+  shouldTrimCarry: boolean;
+  reason:
+    | "TRIM_ADVERSE_CARRY"
+    | "FUNDING_NOT_ADVERSE"
+    | "OUTSIDE_SETTLEMENT_WINDOW"
+    | "EVENT_CONFIRMED_KEEP_INVENTORY";
+  trimBase: bigint;
+}
+
+/**
+ * Event-Aware Funding-Cliff Guard (Grok 4.7 #2):
+ * Trims carry in the final ~20 slots before Drift hourly funding settlement ONLY when
+ * hourly funding is adverse for the trader's direction AND PREDICT pm-AMM odds are still
+ * inside the uncertain dead band (`deadbandLowBps..=deadbandHighBps`, default 40%..60%).
+ * Refuses to flatten if the prediction market already confirmed the directional squeeze.
+ */
+export function evaluateFundingCliffGuard(params: {
+  perpBaseAssetAmount: bigint;
+  /** Drift hourly funding rate in bps (positive => longs pay shorts; negative => shorts pay longs) */
+  predictedHourlyFundingBps: number;
+  slotsUntilFunding: number;
+  pmAmmProbBps: number;
+  maxReduceBase: bigint;
+  minAdverseFundingBps?: number;
+  fundingCapBps?: number;
+  deadbandLowBps?: number;
+  deadbandHighBps?: number;
+}): FundingCliffDecision {
+  const {
+    perpBaseAssetAmount,
+    predictedHourlyFundingBps,
+    slotsUntilFunding,
+    pmAmmProbBps,
+    maxReduceBase,
+    minAdverseFundingBps = 2.0,
+    fundingCapBps = 15.0,
+    deadbandLowBps = 4000,
+    deadbandHighBps = 6000,
+  } = params;
+
+  if (slotsUntilFunding > 20 || slotsUntilFunding < 0) {
+    return { shouldTrimCarry: false, reason: "OUTSIDE_SETTLEMENT_WINDOW", trimBase: 0n };
+  }
+
+  const isLong = perpBaseAssetAmount > 0n;
+  const adverseRate = isLong ? predictedHourlyFundingBps : -predictedHourlyFundingBps;
+  if (adverseRate < minAdverseFundingBps) {
+    return { shouldTrimCarry: false, reason: "FUNDING_NOT_ADVERSE", trimBase: 0n };
+  }
+
+  // If pm-AMM odds have broken outside the uncertain dead band, the event thesis is confirming — do NOT blindly flatten!
+  if (pmAmmProbBps < deadbandLowBps || pmAmmProbBps > deadbandHighBps) {
+    return { shouldTrimCarry: false, reason: "EVENT_CONFIRMED_KEEP_INVENTORY", trimBase: 0n };
+  }
+
+  const absPos = perpBaseAssetAmount >= 0n ? perpBaseAssetAmount : -perpBaseAssetAmount;
+  const frac = Math.min(1, adverseRate / Math.max(0.1, fundingCapBps));
+  const scaled = BigInt(Math.max(1, Math.floor(Number(absPos) * frac)));
+  const trimBase = scaled < maxReduceBase ? scaled : maxReduceBase;
+
+  return { shouldTrimCarry: true, reason: "TRIM_ADVERSE_CARRY", trimBase };
+}
+
 /** Pure fail-closed trigger evaluator matching on-chain Policy Guardian PDA invariants. */
 export function evaluateTrigger(
   policy: WatchedPolicyConfig,

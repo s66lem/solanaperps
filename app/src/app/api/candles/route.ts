@@ -112,17 +112,24 @@ export async function GET(req: NextRequest) {
   const safeProduct = SOLANA_POOLS[product] ? product : "SOL-USD";
   const key = `${safeProduct}:${tf}`;
 
+  const cacheHeaders = {
+    "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
+  };
+
   const hit = cache.get(key);
   // 60s cache keeps Solana DEX (GeckoTerminal) well within rate limits while staying fresh
   if (hit && Date.now() - hit.at < 60_000) {
-    return NextResponse.json({
-      product: safeProduct,
-      tf,
-      live: true,
-      sourceLabel: hit.sourceLabel,
-      poolAddress: hit.poolAddress,
-      candles: hit.candles,
-    });
+    return NextResponse.json(
+      {
+        product: safeProduct,
+        tf,
+        live: true,
+        sourceLabel: hit.sourceLabel,
+        poolAddress: hit.poolAddress,
+        candles: hit.candles,
+      },
+      { headers: cacheHeaders }
+    );
   }
 
   try {
@@ -135,14 +142,17 @@ export async function GET(req: NextRequest) {
         candles: solCandles,
       };
       cache.set(key, entry);
-      return NextResponse.json({
-        product: safeProduct,
-        tf,
-        live: true,
-        sourceLabel: entry.sourceLabel,
-        poolAddress: entry.poolAddress,
-        candles: entry.candles,
-      });
+      return NextResponse.json(
+        {
+          product: safeProduct,
+          tf,
+          live: true,
+          sourceLabel: entry.sourceLabel,
+          poolAddress: entry.poolAddress,
+          candles: entry.candles,
+        },
+        { headers: cacheHeaders }
+      );
     }
   } catch {
     // Fall through to spot index backup
@@ -157,27 +167,33 @@ export async function GET(req: NextRequest) {
         candles: cbCandles,
       };
       cache.set(key, entry);
-      return NextResponse.json({
-        product: safeProduct,
-        tf,
-        live: true,
-        sourceLabel: entry.sourceLabel,
-        candles: entry.candles,
-      });
+      return NextResponse.json(
+        {
+          product: safeProduct,
+          tf,
+          live: true,
+          sourceLabel: entry.sourceLabel,
+          candles: entry.candles,
+        },
+        { headers: cacheHeaders }
+      );
     }
   } catch {
     // Return stale cache if available
   }
 
   if (hit) {
-    return NextResponse.json({
-      product: safeProduct,
-      tf,
-      live: true,
-      sourceLabel: hit.sourceLabel,
-      poolAddress: hit.poolAddress,
-      candles: hit.candles,
-    });
+    return NextResponse.json(
+      {
+        product: safeProduct,
+        tf,
+        live: true,
+        sourceLabel: hit.sourceLabel,
+        poolAddress: hit.poolAddress,
+        candles: hit.candles,
+      },
+      { headers: cacheHeaders }
+    );
   }
 
   return NextResponse.json({

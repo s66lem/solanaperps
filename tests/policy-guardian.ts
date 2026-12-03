@@ -854,4 +854,139 @@ describe("policy-guardian (Audit-hardened Drift v2 delegate CPI + PREDICT pm-AMM
     expect(p4State.executed).to.equal(true);
     expect(p4State.executedProbBps).to.be.greaterThan(7400); // Joint Phi_2(1,1;+0.45) ~= 74.6%
   });
+
+  it("9. enforces atomic 2-leg ratio-locked Spread Exit (+SOL / -ETH) and reverts BOTH legs on SpreadDeltaBreached", async () => {
+    const ethPerpMarketIndex = 2;
+    // Write second open leg in Drift User slot 1: -0.10 ETH-PERP (@ $3000/ETH = $300 notional, matching +2.0 SOL @ $150 = $300!)
+    const driftPerpMarketB = Keypair.generate();
+    await allocateOwnedAccount(driftPerpMarketB, DRIFT_PERP_MARKET_LEN, mockVenue.programId);
+    await mockVenue.methods
+      .writeMockDriftPerpMarket(new BN(3_000_000_000)) // $3,000 ETH oracle
+      .accounts({ admin: payer.publicKey, target: driftPerpMarketB.publicKey })
+      .rpc();
+
+    // Reset slot 0 to +4.0 SOL ($600) and slot 1 to -0.20 ETH ($600)
+    await mockVenue.methods
+      .writeMockDriftUserSlot(0, solPerpMarketIndex, new BN(4_000_000_000))
+      .accounts({ admin: payer.publicKey, target: driftUserAcct.publicKey })
+      .rpc();
+    await mockVenue.methods
+      .writeMockDriftUserSlot(1, ethPerpMarketIndex, new BN(-200_000_000))
+      .accounts({ admin: payer.publicKey, target: driftUserAcct.publicKey })
+      .rpc();
+
+    const [spreadPda] = PublicKey.findProgramAddressSync(
+      [
+        Buffer.from("spread"),
+        owner.publicKey.toBuffer(),
+        u16Le(subAccountId),
+        u16Le(solPerpMarketIndex),
+        u16Le(ethPerpMarketIndex),
+      ],
+      guardian.programId
+    );
+
+    await guardian.methods
+      .registerSpreadPolicy({
+        driftSubAccountId: subAccountId,
+        legAMarketIndex: solPerpMarketIndex,
+        legBMarketIndex: ethPerpMarketIndex,
+        keeper: PublicKey.default,
+        triggerDirection: { aboveOrEqual: {} },
+        triggerProbBps: 7000,
+        minPoolCollateral: new BN(500_000_000),
+        minExecutableDepthUsdg: new BN(150_000_000),
+        legAMaxReduceBase: new BN(2_000_000_000), // Cut 2.0 SOL ($300)
+        legBMaxReduceBase: new BN(100_000_000), // Cut 0.10 ETH ($300)
+        maxSlippageBps: 200,
+        maxDeltaDriftUsdc: new BN(25_000_000), // Max $25 residual dollar-delta drift!
+      })
+      .accounts({
+        owner: owner.publicKey,
+        spreadPolicy: spreadPda,
+        delegateAuthority: delegatePda,
+        driftUser: driftUserAcct.publicKey,
+        pmAmmPool: pmPoolAcct.publicKey,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([owner])
+      .rpc();
+
+    // Adversarial mode 5: SOL fills 100% ($300) while ETH only fills 20% ($60) -> $240 drift > $25 cap!
+    // MUST revert BOTH fills atomically so SOL stays untouched at +4.0 SOL!
+    await mockVenue.methods
+      .setMockMode(5)
+      .accounts({ admin: payer.publicKey, state: mockStatePda })
+      .rpc();
+
+    await expectError(
+      guardian.methods
+        .executeSpreadProtection({
+          legALimitPrice: new BN(147_500_000), // Sell SOL >= $147.50
+          legBLimitPrice: new BN(3_050_000_000), // Buy ETH <= $3,050
+        })
+        .accounts({
+          keeper: stranger.publicKey,
+          spreadPolicy: spreadPda,
+          delegateAuthority: delegatePda,
+          pmAmmPool: pmPoolAcct.publicKey,
+          pmAmmYesReserve: yesReserveAcct.publicKey,
+          pmAmmNoReserve: noReserveAcct.publicKey,
+          driftProgram: mockVenue.programId,
+          driftState: mockStatePda,
+          driftPerpMarketA: driftPerpMarketAcct.publicKey,
+          driftPerpMarketB: driftPerpMarketB.publicKey,
+          driftUser: driftUserAcct.publicKey,
+          driftUserStats: driftUserStatsAcct.publicKey,
+        })
+        .signers([stranger])
+        .rpc(),
+      "SpreadDeltaBreached"
+    );
+
+    // Verify BOTH legs were atomically reverted (SOL still +4.0, ETH still -0.20)
+    let uInfo = await provider.connection.getAccountInfo(driftUserAcct.publicKey);
+    expect(readDriftBaseAssetAmount(uInfo!.data).toString()).to.equal("4000000000");
+
+    // Now switch back to mode 0 (balanced fills: $300 SOL & $300 ETH -> $0 delta drift <= $25!)
+    await mockVenue.methods
+      .setMockMode(0)
+      .accounts({ admin: payer.publicKey, state: mockStatePda })
+      .rpc();
+
+    await guardian.methods
+      .executeSpreadProtection({
+        legALimitPrice: new BN(147_500_000),
+        legBLimitPrice: new BN(3_050_000_000),
+      })
+      .accounts({
+        keeper: stranger.publicKey,
+        spreadPolicy: spreadPda,
+        delegateAuthority: delegatePda,
+        pmAmmPool: pmPoolAcct.publicKey,
+        pmAmmYesReserve: yesReserveAcct.publicKey,
+        pmAmmNoReserve: noReserveAcct.publicKey,
+        driftProgram: mockVenue.programId,
+        driftState: mockStatePda,
+        driftPerpMarketA: driftPerpMarketAcct.publicKey,
+        driftPerpMarketB: driftPerpMarketB.publicKey,
+        driftUser: driftUserAcct.publicKey,
+        driftUserStats: driftUserStatsAcct.publicKey,
+      })
+      .signers([stranger])
+      .rpc();
+
+    uInfo = await provider.connection.getAccountInfo(driftUserAcct.publicKey);
+    expect(readDriftBaseAssetAmount(uInfo!.data).toString()).to.equal("2000000000"); // +2.0 SOL
+    const ethAfter = uInfo!.data.readBigInt64LE(424 + 96 + 8);
+    expect(ethAfter.toString()).to.equal("-100000000"); // -0.10 ETH
+
+    // Revoke / close SpreadPolicy PDA and reclaim rent
+    await guardian.methods
+      .revokeSpreadPolicy()
+      .accounts({ owner: owner.publicKey, spreadPolicy: spreadPda })
+      .signers([owner])
+      .rpc();
+    expect(await provider.connection.getAccountInfo(spreadPda)).to.equal(null);
+  });
 });
