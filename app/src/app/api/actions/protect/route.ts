@@ -17,6 +17,7 @@ const BLINK_HEADERS = {
 };
 
 const DEFAULT_FOMC_POOL = "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut";
+const DEFAULT_CPI_POOL = "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4";
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: BLINK_HEADERS });
@@ -72,6 +73,11 @@ export async function POST(req: NextRequest) {
     const cutBase = Math.max(0.05, Number(searchParams.get("cut") || 4.5));
     const minDepthUsdg = Math.max(50, Number(searchParams.get("minDepth") || 150));
     const poolPubkey = new PublicKey(searchParams.get("pool") || DEFAULT_FOMC_POOL);
+    const useCopula = searchParams.get("copula") === "1" || searchParams.get("copula") === "true";
+    const rhoBps = Math.max(-9500, Math.min(9500, Number(searchParams.get("rho") || 4500)));
+    const secondaryPool = useCopula
+      ? new PublicKey(searchParams.get("pool2") || DEFAULT_CPI_POOL)
+      : PublicKey.default;
 
     const rpcUrl = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
     const connection = new Connection(rpcUrl, "confirmed");
@@ -101,9 +107,9 @@ export async function POST(req: NextRequest) {
         expiryTs: 0n,
         crankBountyLamports: 5_000_000n,
         cancelRestingOrders: true,
-        secondaryPmAmmPool: PublicKey.default,
-        copulaCorrBps: 0,
-        secondaryMinDepthRaw: 0n,
+        secondaryPmAmmPool: secondaryPool,
+        copulaCorrBps: useCopula ? rhoBps : 0,
+        secondaryMinDepthRaw: useCopula ? BigInt(Math.round(minDepthUsdg * 1_000_000)) : 0n,
       })
     );
 

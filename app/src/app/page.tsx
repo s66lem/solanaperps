@@ -1157,7 +1157,9 @@ export default function TaperTerminalPage() {
             expiryTs: 0n,
             crankBountyLamports: permissionlessCrank ? 5_000_000n : 0n,
             cancelRestingOrders: reentryLockout,
-            secondaryPmAmmPool: copulaEnabled ? poolPubkey : PublicKey.default,
+            secondaryPmAmmPool: copulaEnabled
+              ? new PublicKey("C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4")
+              : PublicKey.default,
             copulaCorrBps: copulaEnabled ? Math.round(copulaCorr * 10_000) : 0,
             secondaryMinDepthRaw: copulaEnabled ? BigInt(Math.round(ticketMinDepth * 1_000_000)) : 0n,
           })
