@@ -119,9 +119,67 @@ async function runPermissionlessScanner(devnetRpcUrl: string) {
   );
 }
 
+async function runAutonomousWatcher(devnetRpcUrl: string) {
+  const conn = new Connection(devnetRpcUrl, "confirmed");
+  console.log(`\n=== TAPER AUTONOMOUS DEVNET WATCHER (${devnetRpcUrl}) ===`);
+  const accts = await conn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID);
+  const activePolicies = accts
+    .filter((a) => a.account.data.length >= 236 && a.account.data.subarray(0, 8).equals(POLICY_DISC))
+    .map((a) => {
+      const d = a.account.data;
+      return {
+        pda: a.pubkey.toBase58(),
+        pool: new PublicKey(d.subarray(109, 141)),
+        trancheId: d[108],
+        triggerProbBps: d.readUInt16LE(142),
+        minDepthUsdg: Number(d.readBigUInt64LE(152)) / 1e6,
+        active: d[214] !== 0,
+        executed: d[215] !== 0,
+      };
+    })
+    .filter((p) => p.active && !p.executed);
+
+  const uniquePools = Array.from(new Set(activePolicies.map((p) => p.pool.toBase58())));
+  console.log(`Watching ${activePolicies.length} active Policy PDAs across ${uniquePools.length} PREDICT pm-AMM pools...`);
+  for (const poolStr of uniquePools) {
+    const poolPk = new PublicKey(poolStr);
+    const poolInfo = await conn.getAccountInfo(poolPk);
+    if (!poolInfo) continue;
+    const pool = parsePmAmmPool(poolInfo.data);
+    conn.onAccountChange(
+      pool.yesReserve,
+      async () => {
+        const t0 = Date.now();
+        const [yInfo, nInfo] = await conn.getMultipleAccountsInfo([pool.yesReserve, pool.noReserve]);
+        if (!yInfo || !nInfo) return;
+        const quote = evaluatePoolQuote(
+          pool,
+          parseSplTokenAmount(yInfo.data),
+          parseSplTokenAmount(nInfo.data),
+          Math.floor(Date.now() / 1000)
+        );
+        console.log(
+          JSON.stringify({
+            event: "ws_pool_reverified",
+            pool: poolStr,
+            reverifyMs: Date.now() - t0,
+            probBps: quote.probBps,
+            depthUsdg: Number(quote.executableDepthUsdg.toFixed(2)),
+          })
+        );
+      },
+      "confirmed"
+    );
+  }
+}
+
 async function main() {
   if (process.argv.includes("--scan")) {
     await runPermissionlessScanner(DEVNET_RPC_URL);
+    return;
+  }
+  if (process.argv.includes("--watch")) {
+    await runAutonomousWatcher(DEVNET_RPC_URL);
     return;
   }
   const isSmoke = process.argv.includes("--smoke");

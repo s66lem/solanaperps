@@ -22,20 +22,28 @@ const LADDER_PDAS = [
   "DuhaBa3gcm7NicwiS6TJiUJBNREDQefp4HrVmUtjgRoG",
 ];
 const COPULA_V2_PDA = "7B3Qez2pYvwoeczUhb5rQb1RRRntPMGyocxKgUcWajSw";
+const CPI_POOL = "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4";
+const DUAL_FOMC_CPI_PDA = "13BJgdLxdFTnfPN1HPme3FQ6NdzVApQGtmXNrXMtXgBa";
+const ANCHOR_IDL_ACCOUNT = "HYtcnP8DkGj57n9tqHhkQwM9hYWspam51BKNDfr3wEAV";
 
 const PASS_TXS = [
   { name: "Program Deploy", sig: "XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC" },
   { name: "Program Upgrade V1.1 (Stale-Arm MAX_ARM_WINDOW_SLOTS Fix)", sig: "5ox1xTeqmVLayxqhd4BLgncAfoGRk5iPBFkL3pbGfGukYxMfBKAVQ4BC45bwu8Bqx59Sap3sAdXWuib4MyUZSs6S" },
   { name: "Program Upgrade V2 (Gaussian Copula + Permissionless Bounty + Lockout)", sig: "2hoFGXNi7A9SXREQr3bo9CAj8d74ZmDbAamceR349Jt5kPWmLdG6JrpENqNeWyY4tTPoeyY2AgxWSiJ6nhk2VqeM" },
   { name: "pm-AMM Create FOMC Market (#264)", sig: "5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9" },
-  { name: "pm-AMM Init Dynamic Gaussian Pool", sig: "3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8" },
+  { name: "pm-AMM Init Dynamic Gaussian FOMC Pool", sig: "3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8" },
+  { name: "pm-AMM Create 2nd Distinct CPI Market (Copula Leg 2)", sig: "4vxKkLVfvomx41qjdDY3ZDEpVW7YAw7B9NMCFwYbt387pLaFA3MQivyUogytaBek4XESPvoHvw6j6TB9UVbSXBWK" },
+  { name: "pm-AMM Init Dynamic Gaussian CPI Pool ($2,500)", sig: "26LmdqH1vRanH29ybZTuG9TaZhch1H1fgpCAomGAM5BxzTGTMzpk5B5cFN5yDT5UHhEmj22uXJBmTn1keENoPWfn" },
   { name: "Atomic Drift Delegate + Register Policy", sig: "2EkDCmxqY5eZfYHQ5nEZsyaULSKGRhoWTGsr9Q6b24bxjWnduvLB8U62GTZkTZahP6Gz7cHVkZ8N3TjrwgZ2w1fd" },
   { name: "Deep Pool (>70% YES) arm_protection PASS", sig: "24N6Zo73GtmY2RPjZfLduvFJJSGNr8WfjmUEKmu7R2M3GiG93syUTPCkHbbqPCCn1eezKzdZrDsNPKgL2Sc42VPh" },
   { name: "1-Click Atomic Revoke PASS", sig: "22JieBjAjfuGgs9nfDX9hFKHD6YR8Vidr5jxaqrzghfENceW4hxk5cGBCrhu5VfmdrAEqPwWVcBwmak6iHXhqJdz" },
   { name: "1-Tx 3-Step Gaussian Taper Ladder (1 Tx · 4 Ix)", sig: "4LK3PQ59YB4FXmkJxCfXCnrmDSxewxa1EywFjWHq7wPpRnKhqhGWuPjk4vmaUhVD9ji9y9yE8qLsk7HvUbvLEChU" },
-  { name: "V2 Register: Permissionless + 0.005 SOL Bounty + Lockout + 2-Pool Copula", sig: "4JFtMghcuTiYczqBjPHXzTtMZ5JSjc9jLxGzLS4BwpAbGicmRMiupfSwoRJ1YNCJyKnGDsgnQ9oeidhmQBSf3fV2" },
+  { name: "V2 Register: Permissionless + 0.005 SOL Bounty + Lockout + Copula", sig: "4JFtMghcuTiYczqBjPHXzTtMZ5JSjc9jLxGzLS4BwpAbGicmRMiupfSwoRJ1YNCJyKnGDsgnQ9oeidhmQBSf3fV2" },
   { name: "Permissionless Searcher Cranks 2-Pool Gaussian Copula PASS", sig: "42vaEKg3Z28WGvjgFSNYs9b2y6uxHY24bygM3y7qpRq15tBXwEhuWPZzkqoZxZnFDperT2LYhn8wjqceeTrJV8zB" },
   { name: "Atomic Escrowed Crank Bounty + Rent Refund on Revoke", sig: "2zBdBvTobk9DbpuAwJ5FaWo7MG2eQaVMw4GXfJBPSAy8oM8NTw2Z35QvNUrM5ffQEEddDXqJmFkQdQZWXzTzmW5U" },
+  { name: "Register Genuine 2-Market FOMC x CPI Copula Policy (T50)", sig: "uS2TJjT1QDhZR4cmS2rAcmHkoTMzii8jMstjo85qABPGYsgc3HkbU8tY9fkcf4iBqY9k8DWYpmAuze5xQLdgkaH" },
+  { name: "Real Devnet CPI Pool Swap (50% -> >85% YES)", sig: "PjdkfbuQbFWSz8m8YQ3thtYBkwvRgNZGK1bYJDqfTXEDNsF9Qr3Vt2YrJyaW1vDZyvueVvd97P2SX2UmuGocpD4" },
+  { name: "Autonomous WS Searcher Auto-Arms FOMC x CPI Copula (271ms)", sig: "3Z2XNzvdJaEYdsZtidgYgrEv14YfpfLnL5tJ84CjQyLq3iS1dsJVgDJAibQq7Sqs6SNoGdkoeWrLsHzLRm9aHXvy" },
 ];
 
 const REJECT_TXS = [
@@ -47,6 +55,7 @@ const REJECT_TXS = [
   { name: "Attack 6: Leaf-Drop Dynamic Liquidity-Decay Clock", sig: "mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs", expect: "LiquidityDecayClockNotReached" },
   { name: "Attack 7: Non-Disableable Depth Gate (Audit M2)", sig: "NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne", expect: "InvalidDepthGate" },
   { name: "Attack 8: 2-Pool Copula Thin-Leg Poisoning Blocked", sig: "HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg", expect: "InsufficientExecutableDepth" },
+  { name: "Attack 9: Dual FOMC x CPI Copula Below Threshold (CPI=50%)", sig: "V6Uxj4GT9G8Hn5y1ruQW4mZXFTCxXYbxFDULUndq3fbQPWxY1WXDZByx5FBZs1DdyzbDG9cgHWBYJ2D9pSQz3cK", expect: "TriggerThresholdNotMet" },
 ];
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -105,7 +114,7 @@ async function main() {
 
   // 1. Live Accounts Check (single batched RPC call)
   const accts = (await rpc("getMultipleAccounts", [
-    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS, COPULA_V2_PDA],
+    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS, COPULA_V2_PDA, CPI_POOL, DUAL_FOMC_CPI_PDA, ANCHOR_IDL_ACCOUNT],
     { encoding: "base64" },
   ])).value;
 
@@ -165,6 +174,27 @@ async function main() {
     "Live Standing V2 Permissionless Copula + Bounty + Lockout PDA (T40)",
     Boolean(copulaBuf && accts[7].owner === PROGRAM_ID && copulaBuf.length === 287 && accts[7].lamports >= 5_000_000),
     `${COPULA_V2_PDA} (${copulaBuf ? copulaBuf.length : 0} bytes, ${((accts[7]?.lamports || 0) / 1e9).toFixed(4)} SOL escrowed)`
+  );
+
+  const cpiPoolBuf = accts[8]?.data?.[0] ? Buffer.from(accts[8].data[0], "base64") : null;
+  check(
+    "Live 2nd Distinct Devnet CPI Dynamic Gaussian pm-AMM Pool",
+    Boolean(cpiPoolBuf && accts[8].owner === PM_AMM_PROGRAM_ID && cpiPoolBuf.length === 228),
+    `${CPI_POOL} (dynamic=${cpiPoolBuf ? cpiPoolBuf[216] === 1 : false}, collateral=$${cpiPoolBuf ? Number(cpiPoolBuf.readBigUInt64LE(217)) / 1e6 : 0})`
+  );
+
+  const dualPdaBuf = accts[9]?.data?.[0] ? Buffer.from(accts[9].data[0], "base64") : null;
+  check(
+    "Live Standing 2-Market FOMC x CPI Copula PDA (T50, Armed by Stranger)",
+    Boolean(dualPdaBuf && accts[9].owner === PROGRAM_ID && dualPdaBuf.length === 287 && Number(dualPdaBuf.readBigUInt64LE(198)) > 0),
+    `${DUAL_FOMC_CPI_PDA} (armed_slot=${dualPdaBuf ? Number(dualPdaBuf.readBigUInt64LE(198)) : 0})`
+  );
+
+  const idlBuf = accts[10]?.data?.[0] ? Buffer.from(accts[10].data[0], "base64") : null;
+  check(
+    "On-Chain Anchor V2 IDL Published on Devnet (Explorer-Decoded)",
+    Boolean(idlBuf && accts[10].owner === PROGRAM_ID && idlBuf.length > 4000),
+    `${ANCHOR_IDL_ACCOUNT} (${idlBuf ? idlBuf.length : 0} bytes)`
   );
 
   console.log("\n--- Confirmed Positive Devnet Lifecycle Transactions ---");

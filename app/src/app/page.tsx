@@ -420,7 +420,9 @@ export default function TaperTerminalPage() {
       pubkey: string;
       trancheId: number;
       triggerProbPct: number;
+      minDepthUsdg?: number;
       maxReduceBase: number;
+      armedSlot?: number;
       permissionless?: boolean;
       crankBountySol?: number;
       cancelRestingOrders?: boolean;
@@ -437,6 +439,7 @@ export default function TaperTerminalPage() {
   const [copulaSecondProb, setCopulaSecondProb] = useState<number>(0.62);
   const [cmdOpen, setCmdOpen] = useState<boolean>(false);
   const [cmdInput, setCmdInput] = useState<string>("");
+  const [showLiveDevnetTable, setShowLiveDevnetTable] = useState<boolean>(false);
   const [inspectedWallet, setInspectedWallet] = useState<{
     owner: string;
     delegateBound: boolean;
@@ -1618,14 +1621,31 @@ export default function TaperTerminalPage() {
                 >
                   {isUpdatingSelectedArmed ? `Edit ${selectedRule.trancheLabel}` : "+ Protect"}
                 </button>
-                <a
-                  href="https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hidden md:inline font-mono-num text-[11px] text-[#5E6673] hover:text-[#EAECEF] transition-colors shrink-0"
-                >
-                  Policy Guardian EQZDeUDM…Lwxc ↗
-                </a>
+                <div className="hidden md:flex items-center gap-2.5 shrink-0">
+                  {bottomTab === "triggers" && devnetState && devnetState.policies.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowLiveDevnetTable((v) => !v)}
+                      className={`px-2 py-0.5 rounded-[4px] font-mono-num text-[10.5px] border transition-colors cursor-pointer ${
+                        showLiveDevnetTable
+                          ? "bg-[#0ECB81]/15 border-[#0ECB81]/50 text-[#0ECB81]"
+                          : "bg-[#141821] border-[#232936] text-[#848E9C] hover:text-[#EAECEF]"
+                      }`}
+                    >
+                      {showLiveDevnetTable
+                        ? `Devnet Live (${devnetState.activePoliciesCount}) ✓`
+                        : `Devnet Live (${devnetState.activePoliciesCount})`}
+                    </button>
+                  )}
+                  <a
+                    href="https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono-num text-[11px] text-[#5E6673] hover:text-[#EAECEF] transition-colors"
+                  >
+                    Policy Guardian EQZDeUDM…Lwxc ↗
+                  </a>
+                </div>
               </div>
 
               {/* TAB 1: Triggers Blotter */}
@@ -1704,8 +1724,68 @@ export default function TaperTerminalPage() {
                     })}
                   </div>
 
-                  {/* Desktop institutional blotter */}
+                  {/* Desktop institutional blotter (toggleable to Live On-Chain Devnet PDAs) */}
                   <div className="hidden md:block overflow-x-auto">
+                    {showLiveDevnetTable && devnetState ? (
+                      <table className="w-full text-left border-collapse text-[12px]">
+                        <thead>
+                          <tr className="border-b border-[#181C25] text-[10.5px] text-[#5E6673] uppercase tracking-[0.04em]">
+                            <th className="py-2.5 pl-4 pr-3 font-medium">Live Devnet PDA</th>
+                            <th className="py-2.5 px-3 font-medium">Trigger / Min Depth</th>
+                            <th className="py-2.5 px-3 font-medium">Reduce Cap</th>
+                            <th className="py-2.5 px-3 font-medium">Mode / Copula</th>
+                            <th className="py-2.5 px-3 font-medium">Crank Bounty</th>
+                            <th className="py-2.5 pl-3 pr-4 text-right font-medium">Explorer</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#151922] font-mono-num">
+                          {devnetState.policies.map((p) => (
+                            <tr key={p.pubkey} className="hover:bg-[#12161E]">
+                              <td className="py-2 pl-4 pr-3 whitespace-nowrap text-[#EAECEF]">
+                                <span className="text-[#0ECB81] mr-1.5">T{p.trancheId}</span>
+                                {p.pubkey.slice(0, 8)}…{p.pubkey.slice(-6)}
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap text-[#EAECEF]">
+                                ≥{p.triggerProbPct}%{" "}
+                                <span className="text-[#5E6673]">min ${p.minDepthUsdg ?? 150}</span>
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap text-[#EAECEF]">
+                                -{p.maxReduceBase} SOL
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                <span className={p.isCopula ? "text-[#60A5FA]" : "text-[#848E9C]"}>
+                                  {p.isCopula
+                                    ? `Copula 2× (ρ=${((p.copulaCorrBps ?? 0) / 10000).toFixed(2)})`
+                                    : "Single Pool"}
+                                </span>
+                                {p.cancelRestingOrders && (
+                                  <span className="ml-1.5 text-[10.5px] text-[#0ECB81]">· Lockout</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 whitespace-nowrap">
+                                {p.permissionless ? (
+                                  <span className="text-[#0ECB81]">
+                                    {(p.crankBountySol ?? 0).toFixed(4)}◎ Open
+                                  </span>
+                                ) : (
+                                  <span className="text-[#5E6673]">Owner-Keyed</span>
+                                )}
+                              </td>
+                              <td className="py-2 pl-3 pr-4 text-right whitespace-nowrap">
+                                <a
+                                  href={`https://explorer.solana.com/address/${p.pubkey}?cluster=devnet`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[#60A5FA] hover:underline"
+                                >
+                                  Inspect ↗
+                                </a>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
                     <table className="w-full text-left border-collapse text-[12px]">
                       <thead>
                         <tr className="border-b border-[#181C25] text-[10.5px] text-[#5E6673] uppercase tracking-[0.04em]">
@@ -1810,6 +1890,7 @@ export default function TaperTerminalPage() {
                         })}
                       </tbody>
                     </table>
+                    )}
                   </div>
                 </div>
               )}
@@ -1941,12 +2022,12 @@ export default function TaperTerminalPage() {
                         1-Tx Ladder ↗
                       </a>
                       <a
-                        href="https://explorer.solana.com/tx/42vaEKg3Z28WGvjgFSNYs9b2y6uxHY24bygM3y7qpRq15tBXwEhuWPZzkqoZxZnFDperT2LYhn8wjqceeTrJV8zB?cluster=devnet"
+                        href="https://explorer.solana.com/tx/3Z2XNzvdJaEYdsZtidgYgrEv14YfpfLnL5tJ84CjQyLq3iS1dsJVgDJAibQq7Sqs6SNoGdkoeWrLsHzLRm9aHXvy?cluster=devnet"
                         target="_blank"
                         rel="noreferrer"
                         className="hover:text-[#EAECEF] underline decoration-[#2B3240]"
                       >
-                        Copula Crank ↗
+                        FOMC×CPI Auto-Arm ↗
                       </a>
                       {devnetState && (
                         <span className="text-[#60A5FA]">
@@ -1982,9 +2063,9 @@ export default function TaperTerminalPage() {
                     <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#1C222E] font-mono-num text-[10.5px] space-y-1.5 text-[#848E9C]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[#EAECEF] font-medium">
-                          On-Chain Devnet Attack-Rejection Matrix (8/8 Blocked On-Chain)
+                          On-Chain Devnet Attack-Rejection Matrix (9/9 Blocked On-Chain)
                         </span>
-                        <span className="text-[#0ECB81]">pnpm verify · 27/27 PASS</span>
+                        <span className="text-[#0ECB81]">pnpm verify · 36/36 PASS</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {[
@@ -1996,6 +2077,7 @@ export default function TaperTerminalPage() {
                           { label: "Leaf-Drop Decay (6029) ↗", tx: "mPAYQhcnxHetkfYSgutShKqHx3FDGF9pciS7uTqtwbPcJYfkGqJrfs1khJt21gDw2PHTbc1orJfuhHVPEHUyBDs" },
                           { label: "Zero-Depth Gate (6002) ↗", tx: "NapYpY94AFFL1gxoQajN8c6LCKzUt61h5FQrLBnMCVMhcwBve31ECfF6Xw3GAKG9xSUzpzSDMYzx7DzVy9uw4Ne" },
                           { label: "Copula Thin Leg (6028) ↗", tx: "HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg" },
+                          { label: "Copula <65% (6030) ↗", tx: "V6Uxj4GT9G8Hn5y1ruQW4mZXFTCxXYbxFDULUndq3fbQPWxY1WXDZByx5FBZs1DdyzbDG9cgHWBYJ2D9pSQz3cK" },
                         ].map((item) => (
                           <a
                             key={item.label}
