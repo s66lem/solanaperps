@@ -1,6 +1,10 @@
 {
   "rules": [
     {
+      "pathPattern": "/protect",
+      "apiPath": "/api/actions/protect"
+    },
+    {
       "pathPattern": "/api/actions/**",
       "apiPath": "/api/actions/**"
     }

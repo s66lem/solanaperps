@@ -17,10 +17,29 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const metadataBaseUrl =
+  process.env.NEXT_PUBLIC_APP_URL ||
+  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+
 export const metadata: Metadata = {
+  metadataBase: new URL(metadataBaseUrl),
   title: "Taper — Event-Aware Perp Protection",
   description:
     "Non-custodial Solana perp risk terminal bridging Drift Protocol v2, PREDICT Spark Gaussian pm-AMM markets, and OrbitFlare WebSockets.",
+  openGraph: {
+    title: "Taper — Event-Aware Perp Sleeve on Solana",
+    description:
+      "Non-custodial Drift v2 Delegate PDA gated by on-chain PREDICT Spark Gaussian pm-AMM depth & 2-pool Copula triggers.",
+    images: [{ url: "/og-preview.png", width: 1440, height: 900, alt: "Taper Event-Aware Perp Terminal" }],
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Taper — Event-Aware Perp Sleeve on Solana",
+    description:
+      "Non-custodial Drift v2 Delegate PDA gated by on-chain PREDICT Spark Gaussian pm-AMM depth & 2-pool Copula triggers.",
+    images: ["/og-preview.png"],
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
