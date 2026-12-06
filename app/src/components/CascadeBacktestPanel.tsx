@@ -1,118 +1,187 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
+import type { HistoricalBacktestResult } from "@/app/api/backtest/route";
 
-interface BacktestRegimeRow {
-  regime: string;
-  depthUsd: string;
-  unprotected: string;
-  stopLoss: string;
-  naiveBot: string;
-  taper: string;
-  action: string;
-  unpLiq?: boolean;
-  taperPositive?: boolean;
-}
+export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultProduct?: string }) {
+  const [product, setProduct] = useState<string>(defaultProduct);
+  const [leverage, setLeverage] = useState<number>(5);
+  const [data, setData] = useState<HistoricalBacktestResult | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
 
-const BACKTEST_ROWS: BacktestRegimeRow[] = [
-  {
-    regime: "FOMC Hawkish (-18.5%)",
-    depthUsd: "$608",
-    unprotected: "LIQ (-$10,000)",
-    stopLoss: "-$5,200",
-    naiveBot: "-$4,014",
-    taper: "-$3,674",
-    action: "Cut 68% Ladder",
-    unpLiq: true,
-  },
-  {
-    regime: "Hot US CPI (-14.2%)",
-    depthUsd: "$721",
-    unprotected: "-$7,100",
-    stopLoss: "-$4,400",
-    naiveBot: "-$3,156",
-    taper: "-$3,163",
-    action: "Cut 62% Ladder",
-  },
-  {
-    regime: "ETF Air-Pocket (-21.0%)",
-    depthUsd: "$490",
-    unprotected: "LIQ (-$10,000)",
-    stopLoss: "-$6,900",
-    naiveBot: "-$4,584",
-    taper: "-$3,990",
-    action: "Cut 70% Ladder",
-    unpLiq: true,
-  },
-  {
-    regime: "Thin-Pool Spoof (+4.8%)",
-    depthUsd: "$75",
-    unprotected: "+$2,400",
-    stopLoss: "-$3,100",
-    naiveBot: "+$156",
-    taper: "+$2,400",
-    action: "Blocked 6028 (<$150)",
-    taperPositive: true,
-  },
-  {
-    regime: "Funding-Cliff Chop (-85bp)",
-    depthUsd: "$997",
-    unprotected: "-$225",
-    stopLoss: "-$225",
-    naiveBot: "-$225",
-    taper: "-$113",
-    action: "Trim 50% Carry",
-  },
-];
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    fetch(`/api/backtest?product=${encodeURIComponent(product)}&leverage=${leverage}`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (!alive) return;
+        if (json?.equityCurve) {
+          setData(json);
+        } else {
+          setError(json?.error || "Failed to load historical OHLCV");
+        }
+      })
+      .catch(() => {
+        if (alive) setError("Network error loading live historical OHLCV");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [product, leverage]);
 
-export function CascadeBacktestPanel() {
+  const W = 560;
+  const H = 112;
+  const padL = 44;
+  const padR = 10;
+  const padT = 10;
+  const padB = 18;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const curve = data?.equityCurve ?? [];
+  const maxEq = Math.max(
+    11_000,
+    ...curve.map((p) => Math.max(p.unprotectedEq, p.stopLossEq, p.taperEq))
+  );
+
+  const toPath = (pick: (p: HistoricalBacktestResult["equityCurve"][number]) => number) => {
+    if (curve.length < 2) return "";
+    return curve
+      .map((pt, idx) => {
+        const x = padL + (idx / (curve.length - 1)) * plotW;
+        const y = padT + (1 - Math.max(0, pick(pt)) / maxEq) * plotH;
+        return `${idx === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+  };
+
   return (
     <div className="p-3 space-y-2.5 text-[11.5px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 font-mono-num">
-          <span className="text-[#EAECEF] font-medium">5-Regime Cascade Backtest</span>
-          <span className="text-[#5E6673]">($10k Equity · 5× Drift SOL-PERP)</span>
+        <div className="flex items-center gap-2">
+          <span className="text-[#EAECEF] font-medium">Real Historical OHLCV Backtest</span>
+          <span className="font-mono-num text-[10.5px] text-[#5E6673]">
+            {data ? `${data.barsCount} × 6H bars (${data.startDate}–${data.endDate}, Spot ${data.spotReturnPct > 0 ? "+" : ""}${data.spotReturnPct}%)` : "Loading live Coinbase 6H candles…"}
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-3 font-mono-num text-[11px]">
-          <span className="text-[#F6465D]">Unprotected: -$24,925 (2/5 LIQ)</span>
-          <span className="text-[#848E9C]">-6% Stop: -$19,825</span>
-          <span className="text-[#60A5FA]">Naive Bot: -$11,823</span>
-          <span className="text-[#0ECB81] font-semibold">Taper: -$8,540 (+$16,385 Edge · 0/5 LIQ)</span>
+
+        <div className="flex items-center gap-1.5 font-mono-num text-[11px]">
+          {["SOL-USD", "BTC-USD", "ETH-USD"].map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setProduct(p)}
+              className={`px-2 py-0.5 rounded-[4px] border cursor-pointer ${
+                product === p
+                  ? "bg-[#1A202B] border-[#3E485C] text-[#EAECEF]"
+                  : "bg-[#11151C] border-[#1E232D] text-[#687282] hover:text-[#EAECEF]"
+              }`}
+            >
+              {p.replace("-USD", "")}
+            </button>
+          ))}
+          <span className="text-[#2B3240]">|</span>
+          {[3, 5, 8].map((lev) => (
+            <button
+              key={lev}
+              type="button"
+              onClick={() => setLeverage(lev)}
+              className={`px-1.5 py-0.5 rounded-[4px] border cursor-pointer ${
+                leverage === lev
+                  ? "bg-[#0ECB81]/15 border-[#0ECB81]/50 text-[#0ECB81]"
+                  : "bg-[#11151C] border-[#1E232D] text-[#687282] hover:text-[#EAECEF]"
+              }`}
+            >
+              {lev}×
+            </button>
+          ))}
         </div>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-[11.5px]">
-          <thead>
-            <tr className="border-b border-[#181C25] text-[10px] text-[#5E6673] uppercase tracking-[0.04em]">
-              <th className="py-1.5 pr-3 font-medium">Shock Regime</th>
-              <th className="py-1.5 px-2 font-medium">V(P) Depth</th>
-              <th className="py-1.5 px-2 font-medium">Unprotected 5×</th>
-              <th className="py-1.5 px-2 font-medium">-6% Stop</th>
-              <th className="py-1.5 px-2 font-medium">Naive Bot</th>
-              <th className="py-1.5 px-2 font-medium">Taper Sleeve</th>
-              <th className="py-1.5 pl-2 text-right font-medium">On-Chain Guard Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#151922] font-mono-num">
-            {BACKTEST_ROWS.map((r) => (
-              <tr key={r.regime} className="hover:bg-[#12161E]">
-                <td className="py-1.5 pr-3 text-[#EAECEF] whitespace-nowrap font-sans">{r.regime}</td>
-                <td className="py-1.5 px-2 text-[#848E9C] whitespace-nowrap">{r.depthUsd}</td>
-                <td className={`py-1.5 px-2 whitespace-nowrap ${r.unpLiq ? "text-[#F6465D] font-semibold" : "text-[#848E9C]"}`}>
-                  {r.unprotected}
-                </td>
-                <td className="py-1.5 px-2 text-[#848E9C] whitespace-nowrap">{r.stopLoss}</td>
-                <td className="py-1.5 px-2 text-[#848E9C] whitespace-nowrap">{r.naiveBot}</td>
-                <td className={`py-1.5 px-2 whitespace-nowrap font-semibold ${r.taperPositive ? "text-[#0ECB81]" : "text-[#EAECEF]"}`}>
-                  {r.taper}
-                </td>
-                <td className="py-1.5 pl-2 text-right whitespace-nowrap text-[#0ECB81]">{r.action}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {loading && !data ? (
+        <div className="h-[130px] flex items-center justify-center font-mono-num text-[#687282]">
+          Fetching 350 real 6H exchange candles for {product}…
+        </div>
+      ) : error ? (
+        <div className="h-[110px] flex items-center justify-center font-mono-num text-[#F6465D]">{error}</div>
+      ) : data ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+          {/* Real 350-Bar Equity Curve SVG */}
+          <div className="lg:col-span-7 bg-[#0B0D11] border border-[#1A1F29] rounded-[5px] p-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-mono-num mb-1">
+              <div className="flex items-center gap-3">
+                <span className="text-[#0ECB81]">— Taper (${data.metrics.taper.finalEquity.toLocaleString()})</span>
+                <span className="text-[#60A5FA]">— -6% Stop (${data.metrics.stopLoss.finalEquity.toLocaleString()})</span>
+                <span className="text-[#F6465D]">
+                  --- Unprotected {leverage}× ({data.metrics.unprotected.liquidations > 0 ? "LIQ $0" : `$${data.metrics.unprotected.finalEquity.toLocaleString()}`})
+                </span>
+              </div>
+              <span className="text-[#0ECB81] font-semibold">
+                {data.metrics.taper.edgeVsUnprotectedUsd >= 0 ? "+" : ""}$
+                {data.metrics.taper.edgeVsUnprotectedUsd.toLocaleString()} Edge
+              </span>
+            </div>
+            <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[112px] block">
+              {[0, 0.5, 1].map((frac) => {
+                const y = padT + (1 - frac) * plotH;
+                const val = Math.round(frac * maxEq);
+                return (
+                  <g key={frac}>
+                    <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#171C26" strokeWidth="1" />
+                    <text x={padL - 5} y={y + 3} textAnchor="end" fill="#5E6673" fontSize="9" fontFamily="monospace">
+                      ${(val / 1000).toFixed(0)}k
+                    </text>
+                  </g>
+                );
+              })}
+              <path d={toPath((p) => p.unprotectedEq)} fill="none" stroke="#F6465D" strokeWidth="1.4" strokeDasharray="4 3" opacity="0.85" />
+              <path d={toPath((p) => p.stopLossEq)} fill="none" stroke="#60A5FA" strokeWidth="1.4" opacity="0.8" />
+              <path d={toPath((p) => p.taperEq)} fill="none" stroke="#0ECB81" strokeWidth="2" />
+              <text x={padL} y={H - 3} fill="#5E6673" fontSize="9" fontFamily="monospace">
+                {data.startDate} (${data.startPrice})
+              </text>
+              <text x={W - padR} y={H - 3} textAnchor="end" fill="#5E6673" fontSize="9" fontFamily="monospace">
+                {data.endDate} (${data.endPrice})
+              </text>
+            </svg>
+          </div>
+
+          {/* Dated Real Historical Drawdown Windows */}
+          <div className="lg:col-span-5 space-y-1.5 font-mono-num text-[11px]">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-[#5E6673]">
+              <span>Worst Dated {product} Drawdowns</span>
+              <span>{data.metrics.taper.taperTranchesFired} Cuts · {data.metrics.taper.spoofSpikesBlocked} Thin Blocked</span>
+            </div>
+            <div className="divide-y divide-[#151922] border border-[#1A1F29] rounded-[5px] bg-[#0B0D11]">
+              {data.crashWindows.map((w, idx) => (
+                <div key={idx} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[#EAECEF]">
+                      {w.startDate}→{w.endDate}{" "}
+                      <span className="text-[#F6465D]">({w.drawdownPct}%)</span>
+                    </div>
+                    <div className="text-[10px] text-[#5E6673]">
+                      ${w.peakPrice} → ${w.troughPrice}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className={w.unprotectedLiq ? "text-[#F6465D] font-semibold" : "text-[#848E9C]"}>
+                      Unp: {w.unprotectedLiq ? "LIQ -$10k" : `$${w.unprotectedPnl.toLocaleString()}`}
+                    </div>
+                    <div className="text-[#0ECB81]">Taper: ${w.taperPnl.toLocaleString()}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

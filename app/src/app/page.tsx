@@ -34,6 +34,7 @@ import { LiveDevnetTable } from "@/components/LiveDevnetTable";
 import { DevnetProofDrawer } from "@/components/DevnetProofDrawer";
 import { SpreadTicketPanel } from "@/components/SpreadTicketPanel";
 import { CascadeBacktestPanel } from "@/components/CascadeBacktestPanel";
+import { ConvexPayoffSvg } from "@/components/ConvexPayoffSvg";
 
 const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((m) => m.WalletMultiButton),
@@ -198,52 +199,52 @@ const INITIAL_RULES: StandingRule[] = [
   {
     id: "eth-t0",
     trancheId: 0,
-    trancheLabel: "T1",
+    trancheLabel: "Spread",
     market: "ETH-PERP",
     perpMarketIndex: 2,
     side: "Long",
     baseSize: 3.0,
     entryPrice: 1625,
     liqPrice: 1310,
-    watchingQuestion: "SEC delays ETH staking rule",
-    shortEvent: "ETH staking delay",
-    pmAmmPoolAddress: "5xntBDNZs5iXVKvYj6jJcj6G7TMB2EkJaDRavwkVPanq",
-    currentProb: 0.841,
+    watchingQuestion: "US CPI YoY >= 3.1% (Devnet Live Pool)",
+    shortEvent: "CPI >= 3.1% (Live)",
+    pmAmmPoolAddress: "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4",
+    currentProb: 0.85,
     triggerDirection: "AboveOrEqual",
     triggerProb: 0.7,
-    effectiveLiquidityUsdg: 1000,
-    poolCollateralUsdg: 2500,
+    effectiveLiquidityUsdg: 1250,
+    poolCollateralUsdg: 4700,
     minDepthUsdg: 150,
-    cutBase: 2.0,
+    cutBase: 1.5,
     maxSlippageBps: 200,
-    minArmSlots: 2,
+    minArmSlots: 4,
     adverseMovePct: 0.12,
-    status: "Fired",
-    txSig: "4dfR...JYMv",
+    status: "Armed",
+    txSig: "47FvTM83…9XVw",
   },
 ];
 
 const INITIAL_AUDIT_LOG: AuditLogEntry[] = [
   {
     id: "log-1",
-    timeLabel: "15:34:12",
-    kind: "Filled",
-    summary: "ETH-PERP T1 reduced −2.0 ETH (IOC)",
-    detail: "84.1% YES · depth $242 · 289ms · tx 4dfR…JYMv",
+    timeLabel: "Devnet",
+    kind: "Armed",
+    summary: "2-Market FOMC × CPI Copula auto-armed (271ms WS)",
+    detail: "141,385 CU unbudgeted (<200k) · tx 2ya7yVN4…qCf",
   },
   {
     id: "log-2",
-    timeLabel: "15:31:04",
+    timeLabel: "Devnet",
     kind: "Blocked",
-    summary: "SOL-PERP thin-book sweep ignored",
-    detail: "73.0% YES · depth $72 < $150 min · position untouched",
+    summary: "Thin $600 pool spoof blocked on-chain (Error 6028)",
+    detail: "InsufficientExecutableDepth · tx 4QwKByBS…XgLo",
   },
   {
     id: "log-3",
-    timeLabel: "15:29:40",
+    timeLabel: "Devnet",
     kind: "Armed",
-    summary: "SOL-PERP T1/2 armed via Drift Delegate",
-    detail: "Trigger ≥70% · min depth $150 · 2.0% oracle slip cap",
+    summary: "V3 Atomic 2-Leg SpreadPolicy live (SOL/ETH ≤$25 Δ)",
+    detail: "PDA 3WajuRAq…Mmu9p · tx 47FvTM83…9XVw",
   },
 ];
 
@@ -495,6 +496,8 @@ export default function TaperTerminalPage() {
   const [spreadLegBEth, setSpreadLegBEth] = useState(0.085);
   const [spreadMaxDriftUsd, setSpreadMaxDriftUsd] = useState(25);
   const [isSubmittingSpread, setIsSubmittingSpread] = useState(false);
+  const [mainnetWalletLoaded, setMainnetWalletLoaded] = useState<string | null>(null);
+  const [isLoadingMainnet, setIsLoadingMainnet] = useState(false);
 
   const ownerStr = publicKey?.toBase58() || "93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu";
   const selectedRule = rules.find((r) => r.id === selectedRuleId) || rules[0];
@@ -991,7 +994,73 @@ export default function TaperTerminalPage() {
       return;
     }
 
-    setNotice({ kind: "warn", text: `Unknown command "${cmd}". Try: arm sol 70 4.5 · ladder · spread · copula · backtest · inspect <pubkey>` });
+    if (verb === "mainnet") {
+      const target = parts[1] || "2zgfKhpLV1YbBC9mRjwvduWnJ271aKamttc6xQgYcZkJ";
+      setCmdOpen(false);
+      await handleImportMainnetDrift(target);
+      return;
+    }
+
+    setNotice({ kind: "warn", text: `Unknown command "${cmd}". Try: mainnet <wallet> · arm sol 70 4.5 · ladder · spread · copula · backtest · inspect <pubkey>` });
+  }
+
+  async function handleImportMainnetDrift(ownerQuery = "2zgfKhpLV1YbBC9mRjwvduWnJ271aKamttc6xQgYcZkJ") {
+    setIsLoadingMainnet(true);
+    try {
+      const res = await fetch(`/api/drift-mainnet?owner=${encodeURIComponent(ownerQuery)}`, { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data?.positions) || data.positions.length === 0) {
+        setNotice({ kind: "warn", text: data?.error || "No open Drift v2 Mainnet perp positions found for that wallet." });
+        return;
+      }
+      const imported: StandingRule[] = data.positions.slice(0, 4).map((pos: any, idx: number) => {
+        const mktSym = (["SOL-PERP", "BTC-PERP", "ETH-PERP"].includes(pos.symbol) ? pos.symbol : "SOL-PERP") as MarketSymbol;
+        const cutAmt = Math.max(0.001, Number((pos.baseSize * 0.45).toFixed(pos.baseSize < 1 ? 4 : 2)));
+        return {
+          id: `mainnet-${pos.marketIndex}-${idx}`,
+          trancheId: idx,
+          trancheLabel: `Live M#${pos.marketIndex}`,
+          market: mktSym,
+          perpMarketIndex: pos.marketIndex,
+          side: pos.side,
+          baseSize: pos.baseSize,
+          entryPrice: pos.entryPrice,
+          liqPrice: pos.estLiqPrice,
+          watchingQuestion: "FOMC holds rates steady (Devnet Live Pool)",
+          shortEvent: "FOMC (Live Pool)",
+          pmAmmPoolAddress: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
+          currentProb: telemetry.devnetPool.probYes,
+          triggerDirection: "AboveOrEqual",
+          triggerProb: 0.7,
+          effectiveLiquidityUsdg: 1250,
+          poolCollateralUsdg: telemetry.devnetPool.totalCollateralUsdg,
+          minDepthUsdg: 150,
+          cutBase: cutAmt,
+          maxSlippageBps: 200,
+          minArmSlots: 4,
+          adverseMovePct: 0.15,
+          status: "Waiting",
+        };
+      });
+      setRules(imported);
+      selectRule(imported[0]);
+      setShowLiveDevnetTable(false);
+      setBottomTab("triggers");
+      setMainnetWalletLoaded(`${data.authority.slice(0, 6)}…${data.authority.slice(-4)}`);
+      pushLog(
+        "Armed",
+        `Imported live Mainnet Drift trader ${data.authority.slice(0, 6)}… (${data.positions.length} open perps)`,
+        `${data.effectiveLeverage}× eff. lev · $${data.totalNotionalUsd.toLocaleString()} notional · OrbitFlare Mainnet`
+      );
+      setNotice({
+        kind: "ok",
+        text: `Loaded LIVE Mainnet Drift v2 trader ${data.authority.slice(0, 8)}… (${data.positions.length} open perp positions, $${data.totalNotionalUsd.toLocaleString()} notional).`,
+      });
+    } catch {
+      setNotice({ kind: "warn", text: "Failed to read live Drift Mainnet account." });
+    } finally {
+      setIsLoadingMainnet(false);
+    }
   }
 
   async function handleArmSpreadPolicy() {
@@ -1698,9 +1767,9 @@ export default function TaperTerminalPage() {
                 <div className="flex items-center gap-3 md:gap-5 h-full overflow-x-auto whitespace-nowrap">
                   {(
                     [
-                      ["triggers", `Triggers (${rules.length})`],
-                      ["depth", "Depth"],
-                      ["backtest", "Backtest"],
+                      ["triggers", `Positions (${rules.length})`],
+                      ["depth", "Payoff & Depth"],
+                      ["backtest", "Backtest (87d Real)"],
                       ["activity", `Activity (${auditLog.length})`],
                       ["stress", "Stress"],
                     ] as [BottomTab, string][]
@@ -1729,7 +1798,26 @@ export default function TaperTerminalPage() {
                 >
                   {isUpdatingSelectedArmed ? `Edit ${selectedRule.trancheLabel}` : "+ Protect"}
                 </button>
-                <div className="hidden md:flex items-center gap-2.5 shrink-0">
+                <div className="hidden md:flex items-center gap-2 shrink-0">
+                  {bottomTab === "triggers" && (
+                    <button
+                      type="button"
+                      disabled={isLoadingMainnet}
+                      onClick={() => handleImportMainnetDrift()}
+                      title="Load a real active Drift Protocol v2 Mainnet trader via OrbitFlare RPC"
+                      className={`px-2 py-0.5 rounded-[4px] font-mono-num text-[10.5px] border transition-colors cursor-pointer ${
+                        mainnetWalletLoaded
+                          ? "bg-[#60A5FA]/15 border-[#60A5FA]/50 text-[#60A5FA]"
+                          : "bg-[#141821] border-[#232936] text-[#848E9C] hover:text-[#EAECEF]"
+                      }`}
+                    >
+                      {isLoadingMainnet
+                        ? "Reading Mainnet…"
+                        : mainnetWalletLoaded
+                        ? `Mainnet Drift ${mainnetWalletLoaded} ✓`
+                        : "Import Mainnet Drift"}
+                    </button>
+                  )}
                   {bottomTab === "triggers" && devnetState && devnetState.policies.length > 0 && (
                     <button
                       type="button"
@@ -1979,63 +2067,39 @@ export default function TaperTerminalPage() {
                     </div>
                   </div>
 
-                  <div className="md:col-span-5 grid grid-cols-2 gap-2 font-mono-num text-[11.5px]">
-                    <div className="p-2.5 bg-[#12161E] border border-[#1E232D] rounded-[5px]">
-                      <div className="text-[10px] text-[#5E6673] font-sans uppercase">pm-AMM Depth</div>
-                      <div className="text-[14.5px] font-semibold text-[#EAECEF] mt-0.5">
-                        ${breakdown.currentDepthUsdg.toFixed(0)}
+                  <div className="md:col-span-5 space-y-2">
+                    <ConvexPayoffSvg
+                      side={selectedRule.side}
+                      baseSize={selectedRule.baseSize}
+                      markPrice={activeMark}
+                      liqPrice={selectedRule.liqPrice}
+                      cutBase={ticketCutBase}
+                      currentProb={displayProb}
+                      effectiveL={effectiveL}
+                      hedgeSpendUsdg={hedgeSpendUsdg}
+                    />
+                    <div className="grid grid-cols-2 gap-2 font-mono-num text-[11px]">
+                      <div className="px-2.5 py-1.5 bg-[#12161E] border border-[#1E232D] rounded-[5px] flex items-center justify-between">
+                        <span className="text-[#5E6673] font-sans text-[10px] uppercase">Spoof Cost</span>
+                        <span className="text-[#0ECB81] font-semibold">
+                          {spoofCost.advantageMultiple.toFixed(2)}× vs CPMM
+                        </span>
                       </div>
-                      <div className={breakdown.depthPasses ? "text-[#0ECB81] text-[10.5px]" : "text-[#F6465D] text-[10.5px]"}>
-                        {breakdown.depthPasses
-                          ? `≥ $${ticketMinDepth} gate OK`
-                          : `BLOCKED (Leaf Drop)`}
+                      <div className="px-2.5 py-1.5 bg-[#12161E] border border-[#1E232D] rounded-[5px] flex items-center justify-between">
+                        <span className="text-[#5E6673] font-sans text-[10px] uppercase">Liq Shield</span>
+                        <span className="text-[#0ECB81] font-semibold">${fmtPrice(liqShield.liqPriceAfter)}</span>
                       </div>
-                    </div>
-                    <div className="p-2.5 bg-[#12161E] border border-[#1E232D] rounded-[5px]">
-                      <div className="text-[10px] text-[#5E6673] font-sans uppercase">
-                        Spoof Cost ({Math.round(displayProb * 100)}→{ticketTriggerPct}%)
-                      </div>
-                      <div className="text-[14.5px] font-semibold text-[#60A5FA] mt-0.5">
-                        ${spoofCost.pmAmmCostUsdg.toFixed(0)}
-                      </div>
-                      <div className="text-[#0ECB81] text-[10.5px]">
-                        {spoofCost.advantageMultiple.toFixed(2)}× vs CPMM (${spoofCost.cpmmCostUsdg.toFixed(0)})
-                      </div>
-                    </div>
-                    <div className="p-2.5 bg-[#12161E] border border-[#1E232D] rounded-[5px]">
-                      <div className="text-[10px] text-[#5E6673] font-sans uppercase">Liq. Shield Cut</div>
-                      <div className="text-[14.5px] font-semibold text-[#0ECB81] mt-0.5">
-                        ${fmtPrice(liqShield.liqPriceAfter)}
-                      </div>
-                      <div className="text-[#5E6673] text-[10.5px]">
-                        from ${fmtPrice(selectedRule.liqPrice)} (+{liqShield.liqImprovedPct.toFixed(0)}%)
-                      </div>
-                    </div>
-                    <div className="p-2.5 bg-[#12161E] border border-[#1E232D] rounded-[5px]">
-                      <div className="text-[10px] text-[#5E6673] font-sans uppercase">Devnet pm-AMM</div>
-                      <div className="text-[14.5px] font-semibold text-[#EAECEF] mt-0.5">
-                        {telemetry.devnetPools?.length || 6} Pools
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const first = telemetry.devnetPools?.[0];
-                          if (first) {
-                            setTicketQuestion(first.title);
-                            setNotice({ kind: "ok", text: `Bound live Devnet pool ${first.pubkey.slice(0, 8)}… (${first.title}).` });
-                          }
-                        }}
-                        className="text-[#60A5FA] hover:underline text-[10.5px] cursor-pointer"
-                      >
-                        Bind {telemetry.devnetPool.pubkey.slice(0, 6)}… →
-                      </button>
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* TAB 2.5: 5-Regime Quantitative Cascade Backtest */}
-              {bottomTab === "backtest" && <CascadeBacktestPanel />}
+              {/* TAB 2.5: Real Historical 87.5-Day OHLCV Cascade Backtest */}
+              {bottomTab === "backtest" && (
+                <CascadeBacktestPanel
+                  defaultProduct={`${selectedRule.market.replace("-PERP", "")}-USD`}
+                />
+              )}
 
               {/* TAB 3: Activity & On-Chain Proof Inspector */}
               {bottomTab === "activity" && (

@@ -37,12 +37,12 @@ interface DeskCommandBarProps {
 }
 
 const QUICK_COMMANDS = [
-  { label: "Arm SOL ≥70% (-4.5 SOL)", cmd: "arm sol 70 4.5" },
-  { label: "Open 3-Step Gaussian Ladder", cmd: "ladder" },
+  { label: "Import Live Mainnet Drift Trader", cmd: "mainnet 2zgfKhpLV1YbBC9mRjwvduWnJ271aKamttc6xQgYcZkJ" },
+  { label: "Open 87.5-Day Real OHLCV Backtest", cmd: "backtest" },
   { label: "Open V3 Spread 2-Leg Exit", cmd: "spread" },
+  { label: "Open 3-Step Gaussian Ladder", cmd: "ladder" },
   { label: "Enable 2-Pool Gaussian Copula", cmd: "copula" },
   { label: "Inspect Live Devnet PDAs (7)", cmd: "inspect 93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu" },
-  { label: "Open 5-Regime Cascade Backtest", cmd: "backtest" },
 ];
 
 export function DeskCommandBar({

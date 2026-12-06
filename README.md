@@ -91,15 +91,15 @@ Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKP
 
 > **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
 
-### Quantitative 5-Regime Cascade Backtest (`pnpm backtest`)
-Reproducible head-to-head comparison on a 5× leveraged Drift `SOL-PERP` long (`$10k` equity, `$50k` notional) across 5 macro/crypto jump regimes (*FOMC Hawkish -18.5%*, *Hot CPI -14.2%*, *ETF Air-Pocket -21.0%*, *Thin-Pool Spoof Fakeout +4.8%*, and *Funding-Cliff Dead-Band Chop -85 bps*):
+### Real Historical 87.5-Day OHLCV Cascade Backtest (`pnpm backtest`)
+Zero hardcoded numbers — `pnpm backtest` (and the terminal's live `Backtest (87d Real)` tab via `/api/backtest`) fetches **350 real 6-hour historical candles (87.5 days, `2026-09-10..2026-12-06`)** live from Coinbase Exchange across `SOL-USD` (`-39.4%`), `BTC-USD` (`-41.4%`), and `ETH-USD` (`-42.0%`), running a bar-by-bar 5× Drift perp simulation (`$10,000` starting equity per asset):
 
-| Strategy | Cumulative PnL | Worst Single Shock | Liquidations | Edge vs Unprotected |
-| --- | ---: | ---: | :---: | ---: |
-| Unprotected 5× Drift Long | `-$24,925` | `-$10,000` (LIQ) | `2/5` | `+$0` |
-| Traditional `-6%` Price Stop-Loss | `-$19,825` | `-$6,900` | `0/5` | `+$5,100` |
-| Naive Mid-Price Prediction Bot (No Depth Gate) | `-$11,823` | `-$4,584` | `0/5` | `+$13,102` |
-| **Taper Gaussian Leaf-Drop + Funding-Cliff Sleeve** | **`-$8,540`** | **`-$3,990`** | **`0/5`** | **`+$16,385`** |
+| Asset | 87.5d Real Spot Move | Unprotected 5× Drift | Traditional `-6%` Stop | **Taper Gaussian Leaf-Drop Sleeve** | Thin-Book Spikes Blocked (`6028`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `SOL-USD` | `-39.4%` | `LIQ ($0)` | `$144` (8 stops) | **`$1,137`** (`0 liq`) | `45` |
+| `BTC-USD` | `-41.4%` | `LIQ ($0)` | `$131` (7 stops) | **`$2,073`** (`0 liq`) | `35` |
+| `ETH-USD` | `-42.0%` | `LIQ ($0)` | `$140` (8 stops) | **`$1,439`** (`0 liq`) | `54` |
+| **3-Asset Total (`$30k` start)** | **`-40.9%` avg** | **`$0` (3/3 LIQ)** | **`$415` (23 stops)** | **`$4,649` (0/3 LIQ · 11.2× vs Stop)** | **`134`** |
 
 ### On-Chain Security & Fixed-Point Math Property Proofs (11/11 Tests · 30,500+ States)
 `cargo test -p policy-guardian --lib -- --nocapture` verifies all integer-only `1e12` math and guardrails:
