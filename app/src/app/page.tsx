@@ -21,6 +21,7 @@ import {
   buildMultiRevokeTransaction,
   buildPmAmmBuyOutcomeHedgeTx,
   buildRegisterPolicyIx,
+  buildRegisterSpreadPolicyIx,
   deriveAssociatedTokenAddress,
   deriveDelegatePda,
   derivePolicyPda,
@@ -31,6 +32,8 @@ import { LatencySparklineSvg } from "@/components/LatencySparklineSvg";
 import { DeskCommandBar } from "@/components/DeskCommandBar";
 import { LiveDevnetTable } from "@/components/LiveDevnetTable";
 import { DevnetProofDrawer } from "@/components/DevnetProofDrawer";
+import { SpreadTicketPanel } from "@/components/SpreadTicketPanel";
+import { CascadeBacktestPanel } from "@/components/CascadeBacktestPanel";
 
 const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((m) => m.WalletMultiButton),
@@ -40,8 +43,8 @@ const WalletMultiButton = dynamic(
 type MarketSymbol = "SOL-PERP" | "BTC-PERP" | "ETH-PERP";
 type RuleStatus = "Armed" | "Waiting" | "Fired" | "Revoked";
 type Timeframe = "15m" | "1H" | "4H" | "Replay";
-type BottomTab = "triggers" | "depth" | "activity" | "stress";
-type TicketTab = "protect" | "ladder" | "hedge";
+type BottomTab = "triggers" | "depth" | "backtest" | "activity" | "stress";
+type TicketTab = "protect" | "ladder" | "spread" | "hedge";
 
 interface RawExchangeCandle {
   ts: number;
@@ -487,6 +490,11 @@ export default function TaperTerminalPage() {
   const [ticketMinDepth, setTicketMinDepth] = useState(150);
   const [ticketSlippagePct, setTicketSlippagePct] = useState(2.0);
   const [hedgeSpendUsdg, setHedgeSpendUsdg] = useState(70);
+  // V3 Atomic 2-Leg Spread Exit state (+SOL-PERP / -ETH-PERP)
+  const [spreadLegASol, setSpreadLegASol] = useState(2.0);
+  const [spreadLegBEth, setSpreadLegBEth] = useState(0.085);
+  const [spreadMaxDriftUsd, setSpreadMaxDriftUsd] = useState(25);
+  const [isSubmittingSpread, setIsSubmittingSpread] = useState(false);
 
   const ownerStr = publicKey?.toBase58() || "93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu";
   const selectedRule = rules.find((r) => r.id === selectedRuleId) || rules[0];
@@ -603,6 +611,10 @@ export default function TaperTerminalPage() {
         setTicketTab("protect");
       } else if (k === "l") {
         setTicketTab("ladder");
+      } else if (k === "x") {
+        setTicketTab("spread");
+      } else if (k === "b") {
+        setBottomTab("backtest");
       } else if (k === "c") {
         setTicketTab("protect");
         setCopulaEnabled((v) => !v);
@@ -920,6 +932,20 @@ export default function TaperTerminalPage() {
       return;
     }
 
+    if (verb === "spread") {
+      setTicketTab("spread");
+      setCmdOpen(false);
+      setNotice({ kind: "ok", text: "Switched to V3 Atomic 2-Leg Ratio-Locked Spread Exit (SOL/ETH)." });
+      return;
+    }
+
+    if (verb === "backtest") {
+      setBottomTab("backtest");
+      setCmdOpen(false);
+      setNotice({ kind: "ok", text: "Opened 5-Regime Quantitative Cascade Backtest (+$16,385 edge vs Unprotected)." });
+      return;
+    }
+
     if (verb === "copula") {
       setTicketTab("protect");
       setCopulaEnabled(true);
@@ -965,7 +991,57 @@ export default function TaperTerminalPage() {
       return;
     }
 
-    setNotice({ kind: "warn", text: `Unknown command "${cmd}". Try: arm sol 70 4.5 · ladder · copula · inspect <pubkey> · revoke` });
+    setNotice({ kind: "warn", text: `Unknown command "${cmd}". Try: arm sol 70 4.5 · ladder · spread · copula · backtest · inspect <pubkey>` });
+  }
+
+  async function handleArmSpreadPolicy() {
+    setIsSubmittingSpread(true);
+    try {
+      const poolPk = new PublicKey(selectedRule.pmAmmPoolAddress);
+      if (connected && publicKey && sendTransaction) {
+        const delegatePda = deriveDelegatePda(publicKey, 0);
+        const tx = new Transaction().add(
+          buildDriftUpdateUserDelegateIx(publicKey, 0, delegatePda),
+          buildRegisterSpreadPolicyIx({
+            owner: publicKey,
+            keeper: PublicKey.default,
+            pmAmmPool: poolPk,
+            driftSubAccountId: 0,
+            legAMarketIndex: 0,
+            legBMarketIndex: 2,
+            triggerDirection: selectedRule.triggerDirection,
+            triggerProbBps: Math.round(ticketTriggerPct * 100),
+            minPoolCollateralRaw: 500_000_000n,
+            minExecutableDepthRaw: BigInt(Math.round(ticketMinDepth * 1_000_000)),
+            legAMaxReduceBase: BigInt(Math.round(spreadLegASol * 1_000_000_000)),
+            legBMaxReduceBase: BigInt(Math.round(spreadLegBEth * 1_000_000_000)),
+            maxSlippageBps: Math.round(ticketSlippagePct * 100),
+            maxDeltaDriftUsdcRaw: BigInt(Math.round(spreadMaxDriftUsd * 1_000_000)),
+          })
+        );
+        const sig = await sendTransaction(tx, connection);
+        pushLog(
+          "Armed",
+          `V3 Spread PDA armed (-${spreadLegASol} SOL / -${spreadLegBEth} ETH)`,
+          `max Δ ≤ $${spreadMaxDriftUsd} · tx ${sig.slice(0, 8)}…`
+        );
+        setNotice({ kind: "ok", text: `Confirmed V3 SpreadPolicy PDA on Devnet (${sig.slice(0, 10)}…).` });
+      } else {
+        pushLog(
+          "Armed",
+          `Staged V3 Spread PDA (-${spreadLegASol} SOL / -${spreadLegBEth} ETH)`,
+          `max Δ ≤ $${spreadMaxDriftUsd} · ≥${ticketTriggerPct}% YES · connect wallet to broadcast`
+        );
+        setNotice({
+          kind: "ok",
+          text: `Staged V3 Atomic 2-Leg Spread (-${spreadLegASol} SOL / -${spreadLegBEth} ETH, Δ ≤ $${spreadMaxDriftUsd}). Standing Devnet PDA: 3WajuRAq…Mmu9p.`,
+        });
+      }
+    } catch (err: any) {
+      setNotice({ kind: "warn", text: err?.message || "Spread policy transaction cancelled." });
+    } finally {
+      setIsSubmittingSpread(false);
+    }
   }
   const freeBaseForMarket = Math.max(0, Number((selectedRule.baseSize - armedBaseForMarket).toFixed(2)));
   const isUpdatingSelectedArmed =
@@ -1624,6 +1700,7 @@ export default function TaperTerminalPage() {
                     [
                       ["triggers", `Triggers (${rules.length})`],
                       ["depth", "Depth"],
+                      ["backtest", "Backtest"],
                       ["activity", `Activity (${auditLog.length})`],
                       ["stress", "Stress"],
                     ] as [BottomTab, string][]
@@ -1957,6 +2034,9 @@ export default function TaperTerminalPage() {
                 </div>
               )}
 
+              {/* TAB 2.5: 5-Regime Quantitative Cascade Backtest */}
+              {bottomTab === "backtest" && <CascadeBacktestPanel />}
+
               {/* TAB 3: Activity & On-Chain Proof Inspector */}
               {bottomTab === "activity" && (
                 <div className="p-3.5 space-y-2">
@@ -2220,8 +2300,8 @@ export default function TaperTerminalPage() {
         {/* RIGHT PANE (340px fixed): Pure Order Ticket + Live PREDICT pm-AMM Depth Ladder + Bound Pool */}
         <aside id="order-ticket" className="border-t lg:border-t-0 lg:border-l border-[#1E232D] bg-[#0E1117] flex flex-col min-h-0">
           <form onSubmit={handleSubmitTicket} className="p-3.5 space-y-2.5 border-b border-[#1E232D] shrink-0">
-            {/* Underlined Mode Switcher: Single Trigger | 3-Step Gaussian Ladder | YES Hedge */}
-            <div className="grid grid-cols-3 border-b border-[#1E232D] text-[12.5px] font-medium">
+            {/* Underlined Mode Switcher: Protect | Ladder | Spread (V3) | Hedge */}
+            <div className="grid grid-cols-4 border-b border-[#1E232D] text-[12px] font-medium">
               <button
                 type="button"
                 onClick={() => setTicketTab("protect")}
@@ -2242,7 +2322,18 @@ export default function TaperTerminalPage() {
                     : "border-transparent text-[#687282] hover:text-[#EAECEF]"
                 }`}
               >
-                Ladder (3×)
+                Ladder
+              </button>
+              <button
+                type="button"
+                onClick={() => setTicketTab("spread")}
+                className={`pb-2 border-b-2 -mb-[1px] transition-colors cursor-pointer ${
+                  ticketTab === "spread"
+                    ? "border-[#F0B90B] text-[#EAECEF]"
+                    : "border-transparent text-[#687282] hover:text-[#EAECEF]"
+                }`}
+              >
+                Spread
               </button>
               <button
                 type="button"
@@ -2290,7 +2381,34 @@ export default function TaperTerminalPage() {
               </datalist>
             </div>
 
-            {ticketTab === "protect" ? (
+            {ticketTab === "spread" ? (
+              <SpreadTicketPanel
+                solMark={telemetry.markets.SOL}
+                ethMark={telemetry.markets.ETH}
+                triggerPct={ticketTriggerPct}
+                minDepthUsdg={ticketMinDepth}
+                legACutSol={spreadLegASol}
+                legBCutEth={spreadLegBEth}
+                maxDeltaDriftUsd={spreadMaxDriftUsd}
+                onLegACutSolChange={setSpreadLegASol}
+                onLegBCutEthChange={setSpreadLegBEth}
+                onMaxDeltaDriftChange={setSpreadMaxDriftUsd}
+                onArmSpread={handleArmSpreadPolicy}
+                onSimulatePartialFillRevert={(driftUsd) => {
+                  pushLog(
+                    "Blocked",
+                    `SpreadDeltaBreached (6035): BOTH legs reverted`,
+                    `SOL 100% / ETH 20% partial fill -> $${driftUsd.toFixed(0)} > $${spreadMaxDriftUsd} cap`
+                  );
+                  setNotice({
+                    kind: "warn",
+                    text: `Atomic Rollback (Error 6035): $${driftUsd.toFixed(0)} residual drift > $${spreadMaxDriftUsd} cap — BOTH SOL & ETH legs reverted cleanly.`,
+                  });
+                }}
+                isSubmitting={isSubmittingSpread}
+                walletConnected={Boolean(connected && publicKey)}
+              />
+            ) : ticketTab === "protect" ? (
               <>
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11.5px]">
@@ -2557,7 +2675,9 @@ export default function TaperTerminalPage() {
             )}
 
             {/* Trader-Exact Order Summary (Accurate per Protect | Ladder 3x | Hedge tab) */}
-            <div className="pt-2 border-t border-[#1E232D] space-y-1 text-[12px] font-mono-num">
+            {ticketTab !== "spread" && (
+              <>
+                <div className="pt-2 border-t border-[#1E232D] space-y-1 text-[12px] font-mono-num">
               {ticketTab === "ladder" ? (
                 <>
                   {(() => {
@@ -2681,8 +2801,10 @@ export default function TaperTerminalPage() {
                   : "Arm Reduce-Only Trigger"
                 : ticketTab === "ladder"
                 ? "Arm 3-Tranche Ladder (1 Tx)"
-                : "Buy YES Hedge"}
-            </button>
+                  : "Buy YES Hedge"}
+                </button>
+              </>
+            )}
           </form>
 
           {/* Lower Right Panel: Live PREDICT pm-AMM Depth Ladder + Guardrails + Active Bound Pool */}

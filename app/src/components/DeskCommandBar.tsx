@@ -6,6 +6,13 @@ export interface InspectedDevnetWallet {
   owner: string;
   delegateBound: boolean;
   activePoliciesCount: number;
+  usdcSpotBalance?: number;
+  perpPositions?: Array<{
+    marketIndex: number;
+    symbol: string;
+    baseAssetAmount: number;
+    side: "Long" | "Short";
+  }>;
   policies: Array<{
     pubkey: string;
     trancheId: number;
@@ -14,6 +21,7 @@ export interface InspectedDevnetWallet {
     permissionless?: boolean;
     crankBountySol?: number;
     isCopula?: boolean;
+    isSpread?: boolean;
   }>;
 }
 
@@ -31,10 +39,10 @@ interface DeskCommandBarProps {
 const QUICK_COMMANDS = [
   { label: "Arm SOL ≥70% (-4.5 SOL)", cmd: "arm sol 70 4.5" },
   { label: "Open 3-Step Gaussian Ladder", cmd: "ladder" },
+  { label: "Open V3 Spread 2-Leg Exit", cmd: "spread" },
   { label: "Enable 2-Pool Gaussian Copula", cmd: "copula" },
-  { label: "Inspect Live Devnet PDAs", cmd: "inspect 93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu" },
-  { label: "Simulate Thin-Pool Spoof (6028)", cmd: "thin" },
-  { label: "Copy Solana Blink Action URL", cmd: "blink" },
+  { label: "Inspect Live Devnet PDAs (7)", cmd: "inspect 93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu" },
+  { label: "Open 5-Regime Cascade Backtest", cmd: "backtest" },
 ];
 
 export function DeskCommandBar({
@@ -115,15 +123,23 @@ export function DeskCommandBar({
                 {inspectedWallet.policies.map((p) => (
                   <div key={p.pubkey} className="flex items-center justify-between text-[10.5px] text-[#848E9C]">
                     <span>
-                      T{p.trancheId} ({p.pubkey.slice(0, 6)}…) ≥{p.triggerProbPct}% · -{p.maxReduceBase} SOL
+                      {p.isSpread ? "SP" : `T${p.trancheId}`} ({p.pubkey.slice(0, 6)}…) ≥{p.triggerProbPct}% · -{p.maxReduceBase} SOL
                     </span>
-                    <span className="text-[#60A5FA]">
-                      {p.isCopula ? "Copula 2×" : "Single"}
+                    <span className={p.isSpread ? "text-[#F0B90B]" : "text-[#60A5FA]"}>
+                      {p.isSpread ? "Spread 2-Leg" : p.isCopula ? "Copula 2×" : "Single"}
                       {p.permissionless ? ` · ${p.crankBountySol ?? 0}◎` : ""}
                     </span>
                   </div>
                 ))}
               </div>
+              {inspectedWallet.perpPositions && inspectedWallet.perpPositions.length > 0 && (
+                <div className="pt-1 border-t border-[#181C25] text-[10.5px] text-[#0ECB81]">
+                  Live Drift Positions:{" "}
+                  {inspectedWallet.perpPositions
+                    .map((pos) => `${pos.side} ${Math.abs(pos.baseAssetAmount)} ${pos.symbol}`)
+                    .join(" · ")}
+                </div>
+              )}
             </div>
           )}
 
@@ -139,7 +155,7 @@ export function DeskCommandBar({
           )}
 
           <div className="pt-1.5 border-t border-[#181C25] flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#5E6673]">
-            <span>Hotkeys: [1/2/3] Market · [S] Safe Cut · [L] Ladder · [C] Copula · [D] Devnet PDAs</span>
+            <span>Hotkeys: [1/2/3] Mkt · [S] Safe · [L] Ladder · [X] Spread · [C] Copula · [B] Backtest · [D] Devnet</span>
             <span>[Esc] Close</span>
           </div>
         </div>

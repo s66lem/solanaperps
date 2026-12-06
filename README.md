@@ -91,10 +91,23 @@ Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKP
 
 > **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
 
-### On-Chain Gaussian `pm-AMM` & 2-Pool Copula Accuracy Proofs (20,000-State Property Tests)
-`cargo test -p policy-guardian --lib -- --nocapture` verifies our integer-only `1e12` fixed-point math against IEEE-754 `f64` reference integration:
+### Quantitative 5-Regime Cascade Backtest (`pnpm backtest`)
+Reproducible head-to-head comparison on a 5× leveraged Drift `SOL-PERP` long (`$10k` equity, `$50k` notional) across 5 macro/crypto jump regimes (*FOMC Hawkish -18.5%*, *Hot CPI -14.2%*, *ETF Air-Pocket -21.0%*, *Thin-Pool Spoof Fakeout +4.8%*, and *Funding-Cliff Dead-Band Chop -85 bps*):
+
+| Strategy | Cumulative PnL | Worst Single Shock | Liquidations | Edge vs Unprotected |
+| --- | ---: | ---: | :---: | ---: |
+| Unprotected 5× Drift Long | `-$24,925` | `-$10,000` (LIQ) | `2/5` | `+$0` |
+| Traditional `-6%` Price Stop-Loss | `-$19,825` | `-$6,900` | `0/5` | `+$5,100` |
+| Naive Mid-Price Prediction Bot (No Depth Gate) | `-$11,823` | `-$4,584` | `0/5` | `+$13,102` |
+| **Taper Gaussian Leaf-Drop + Funding-Cliff Sleeve** | **`-$8,540`** | **`-$3,990`** | **`0/5`** | **`+$16,385`** |
+
+### On-Chain Security & Fixed-Point Math Property Proofs (11/11 Tests · 30,500+ States)
+`cargo test -p policy-guardian --lib -- --nocapture` verifies all integer-only `1e12` math and guardrails:
 - **Univariate $\Phi(z)$ & $V(P) = L_{\text{eff}}\phi(z)$ (10,000 states, $z \in [-6, 6]$):** `max |ΔΦ| = 4.663e-6`, `max |Δφ| = 8.790e-6`, `max_bps_err = 1 bps`, `max_rel_depth_err = 0.0484%`
 - **Bivariate Gaussian Copula $\Phi_2(z_1, z_2; \rho)$ (10,000 states, $(z_1, z_2, \rho) \in [-3, 3]^2 \times [-0.90, +0.90]$):** `max |ΔΦ₂| = 5.923e-6`, `max_bps_err = 1 bps` (8-point Gauss-Legendre quadrature on Plackett's identity)
+- **Bit-Length `fp_sqrt` Monotonicity & Precision (5,000 states across $10^{-8}..10^{12}$):** strictly monotonic, `max_rel_err = 2.333e-5`
+- **V3 `SpreadPolicy` Delta-Drift Invariant (5,000 randomized paired leg tuples):** exact symmetry `Δ(A,B) == Δ(B,A)`, overflow-checked `u128 -> u64`, fails closed on `SpreadDeltaBreached (6035)`
+- **Leaf-Drop Decay Monotonicity (500 timestamps) & Adversarial Drift Oracle Slippage Bounds**
 
 ## Repository Layout
 

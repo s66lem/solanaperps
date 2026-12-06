@@ -143,6 +143,63 @@ function decodePolicyAccount(pubkey: string, data: Buffer): DecodedOnChainPolicy
   };
 }
 
+export interface DecodedDriftPerpPosition {
+  marketIndex: number;
+  symbol: string;
+  baseAssetAmount: number;
+  quoteAssetAmountUsd: number;
+  openOrders: number;
+  side: "Long" | "Short";
+}
+
+const DRIFT_MARKET_SYMBOLS: Record<number, string> = {
+  0: "SOL-PERP",
+  1: "BTC-PERP",
+  2: "ETH-PERP",
+  3: "APT-PERP",
+};
+
+function decodeDriftUserPositions(data: Buffer | undefined): {
+  perpPositions: DecodedDriftPerpPosition[];
+  usdcSpotBalance: number;
+} {
+  if (!data || data.length < 4376) return { perpPositions: [], usdcSpotBalance: 0 };
+
+  let usdcSpotBalance = 0;
+  // 8 SpotPositions starting at offset 104, stride 40 bytes
+  for (let i = 0; i < 8; i++) {
+    const off = 104 + i * 40;
+    const scaled = Number(data.readBigUInt64LE(off)) / 1e9;
+    const marketIndex = data.readUInt16LE(off + 32);
+    const balanceType = data[off + 34]; // 0 = Deposit, 1 = Borrow
+    if (marketIndex === 0 && scaled > 0) {
+      usdcSpotBalance = balanceType === 0 ? scaled : -scaled;
+      break;
+    }
+  }
+
+  const perpPositions: DecodedDriftPerpPosition[] = [];
+  // 8 PerpPositions starting at offset 424, stride 96 bytes
+  for (let i = 0; i < 8; i++) {
+    const off = 424 + i * 96;
+    const baseRaw = Number(data.readBigInt64LE(off + 8));
+    if (baseRaw === 0) continue;
+    const quoteRaw = Number(data.readBigInt64LE(off + 16));
+    const marketIndex = data.readUInt16LE(off + 92);
+    const openOrders = data[off + 94];
+    perpPositions.push({
+      marketIndex,
+      symbol: DRIFT_MARKET_SYMBOLS[marketIndex] ?? `PERP-#${marketIndex}`,
+      baseAssetAmount: Number((baseRaw / 1e9).toFixed(4)),
+      quoteAssetAmountUsd: Number((quoteRaw / 1e6).toFixed(2)),
+      openOrders,
+      side: baseRaw > 0 ? "Long" : "Short",
+    });
+  }
+
+  return { perpPositions, usdcSpotBalance: Number(usdcSpotBalance.toFixed(2)) };
+}
+
 let cachedPayload: { key: string; ts: number; data: unknown } | null = null;
 
 export async function GET(req: NextRequest) {
@@ -188,6 +245,8 @@ export async function GET(req: NextRequest) {
       .filter((p): p is DecodedOnChainPolicy => p !== null)
       .sort((a, b) => a.trancheId - b.trancheId);
 
+    const { perpPositions, usdcSpotBalance } = decodeDriftUserPositions(driftInfo?.data);
+
     const payload = {
       cluster: "devnet",
       programId: POLICY_GUARDIAN_PROGRAM_ID.toBase58(),
@@ -197,6 +256,8 @@ export async function GET(req: NextRequest) {
       expectedDelegatePda: expectedDelegatePda.toBase58(),
       onChainDelegate,
       delegateBound: onChainDelegate === expectedDelegatePda.toBase58(),
+      usdcSpotBalance,
+      perpPositions,
       activePoliciesCount: policies.filter((p) => p.active && !p.executed).length,
       policies,
       fetchedAt: Date.now(),

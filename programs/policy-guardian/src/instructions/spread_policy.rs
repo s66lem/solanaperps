@@ -444,15 +444,8 @@ pub fn execute_handler<'info>(
     );
 
     // Residual dollar-delta check (BASE_PRECISION = 1e9, PRICE_PRECISION = 1e6 -> result in 1e6 USDC)
-    let cut_a_usd = ((reduced_a as u128)
-        .checked_mul(oracle_a as u128)
-        .ok_or(PolicyGuardianError::MathOverflow)?)
-        / 1_000_000_000u128;
-    let cut_b_usd = ((reduced_b as u128)
-        .checked_mul(oracle_b as u128)
-        .ok_or(PolicyGuardianError::MathOverflow)?)
-        / 1_000_000_000u128;
-    let residual_delta_usdc = cut_a_usd.abs_diff(cut_b_usd) as u64;
+    let residual_delta_usdc =
+        compute_spread_delta_drift_usdc(reduced_a, oracle_a, reduced_b, oracle_b)?;
 
     require!(
         residual_delta_usdc <= sp.max_delta_drift_usdc,
@@ -484,4 +477,59 @@ pub fn execute_handler<'info>(
 
 pub fn revoke_handler(_ctx: Context<RevokeSpreadPolicy>) -> Result<()> {
     Ok(())
+}
+
+/// Computes `|reduced_a * oracle_a - reduced_b * oracle_b| / 1e9` in 6-dec USDC precision,
+/// failing closed on overflow.
+pub fn compute_spread_delta_drift_usdc(
+    reduced_a: u64,
+    oracle_a: u64,
+    reduced_b: u64,
+    oracle_b: u64,
+) -> Result<u64> {
+    let cut_a_usd = ((reduced_a as u128)
+        .checked_mul(oracle_a as u128)
+        .ok_or(PolicyGuardianError::MathOverflow)?)
+        / 1_000_000_000u128;
+    let cut_b_usd = ((reduced_b as u128)
+        .checked_mul(oracle_b as u128)
+        .ok_or(PolicyGuardianError::MathOverflow)?)
+        / 1_000_000_000u128;
+    u64::try_from(cut_a_usd.abs_diff(cut_b_usd)).map_err(|_| error!(PolicyGuardianError::MathOverflow))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_spread_delta_drift_5k_property_invariants() {
+        let mut s: u64 = 0x5EED_CAFE_1234_5678;
+        let next_u64 = |st: &mut u64| -> u64 {
+            *st = st.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            *st
+        };
+
+        // Exact dollar-neutral +2.0 SOL ($150) vs -0.10 ETH ($3000) -> 0 USDC drift
+        assert_eq!(
+            compute_spread_delta_drift_usdc(2_000_000_000, 150_000_000, 100_000_000, 3_000_000_000).unwrap(),
+            0
+        );
+        // 20% partial fill on ETH leg -> $300 vs $60 = $240 USDC drift
+        assert_eq!(
+            compute_spread_delta_drift_usdc(2_000_000_000, 150_000_000, 20_000_000, 3_000_000_000).unwrap(),
+            240_000_000
+        );
+
+        for _ in 0..5_000 {
+            let ra = (next_u64(&mut s) % 50_000_000_000) + 1; // up to 50 units
+            let oa = (next_u64(&mut s) % 100_000_000_000) + 1_000_000; // $1..$100,000
+            let rb = (next_u64(&mut s) % 50_000_000_000) + 1;
+            let ob = (next_u64(&mut s) % 100_000_000_000) + 1_000_000;
+
+            let d_ab = compute_spread_delta_drift_usdc(ra, oa, rb, ob).unwrap();
+            let d_ba = compute_spread_delta_drift_usdc(rb, ob, ra, oa).unwrap();
+            assert_eq!(d_ab, d_ba, "Spread delta drift must be symmetric");
+        }
+    }
 }

@@ -638,4 +638,81 @@ mod tests {
         assert!(max_err < 2e-4, "Copula error too high: {}", max_err);
         assert!(max_bps_err <= 2, "Copula bps error too high: {}", max_bps_err);
     }
+
+    #[test]
+    fn test_fp_sqrt_5k_monotonicity_and_bounds() {
+        assert_eq!(fp_sqrt(0).unwrap(), 0);
+        assert_eq!(fp_sqrt(PM_AMM_SCALE).unwrap(), PM_AMM_SCALE);
+
+        let mut prev_root = 0u128;
+        let mut max_rel_err: f64 = 0.0;
+        for i in 1..=5_000u128 {
+            // Span 1e4 .. 1e24 in fixed-point (values 1e-8 .. 1e12)
+            let exp_frac = (i as f64) / 5_000.0;
+            let val_f64 = 10f64.powf(-8.0 + 20.0 * exp_frac);
+            let x_fp = (val_f64 * (PM_AMM_SCALE as f64)).round() as u128;
+            if x_fp == 0 {
+                continue;
+            }
+            let root = fp_sqrt(x_fp).unwrap();
+            assert!(
+                root >= prev_root,
+                "fp_sqrt non-monotonic at i={}: prev={} cur={}",
+                i,
+                prev_root,
+                root
+            );
+            prev_root = root;
+
+            let root_f64 = (root as f64) / (PM_AMM_SCALE as f64);
+            let ref_root = val_f64.sqrt();
+            let rel_err = (root_f64 - ref_root).abs() / ref_root.max(1e-12);
+            if rel_err > max_rel_err {
+                max_rel_err = rel_err;
+            }
+        }
+        println!("5,000-state bit-length fp_sqrt (1e-8..1e12): max_rel_err={:.3e}", max_rel_err);
+        assert!(max_rel_err < 5e-5, "fp_sqrt rel err too high: {}", max_rel_err);
+    }
+
+    #[test]
+    fn test_leaf_drop_dynamic_decay_monotonicity_and_expiry() {
+        let pool = PmAmmPoolState {
+            market: Pubkey::default(),
+            yes_reserve: Pubkey::default(),
+            no_reserve: Pubkey::default(),
+            collateral_reserve: Pubkey::default(),
+            lp_mint: Pubkey::default(),
+            liquidity_param: 2_500_000_000u128 * PM_AMM_SCALE,
+            initial_liquidity: 2_500_000_000u128 * PM_AMM_SCALE,
+            creation_time: 1_700_000_000,
+            maturity_time: 1_700_604_800, // 7-day maturity
+            is_dynamic: true,
+            total_collateral: 2_500_000_000,
+            fee_bps: 100,
+            bump: 255,
+        };
+
+        let mut prev_ratio = 10_001u16;
+        let mut prev_depth = u64::MAX;
+        for step in 0..500 {
+            let now = pool.creation_time + ((pool.maturity_time - pool.creation_time) * step) / 500;
+            let q = pool.evaluate_quote(1_000_000_000, 1_000_000_000, now).unwrap();
+            assert!(
+                q.liq_ratio_bps <= prev_ratio,
+                "Leaf-Drop ratio increased at step {}",
+                step
+            );
+            assert!(
+                q.executable_depth_usdg <= prev_depth,
+                "Leaf-Drop depth increased at step {}",
+                step
+            );
+            prev_ratio = q.liq_ratio_bps;
+            prev_depth = q.executable_depth_usdg;
+        }
+        // Exactly at and past maturity must fail closed (PmAmmPoolExpired)
+        assert!(pool.evaluate_quote(1_000_000_000, 1_000_000_000, pool.maturity_time).is_err());
+        assert!(pool.evaluate_quote(1_000_000_000, 1_000_000_000, pool.maturity_time + 1).is_err());
+    }
 }

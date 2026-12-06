@@ -8,12 +8,16 @@ on:
 
 jobs:
   rust-math-tests:
-    name: Rust On-Chain Gaussian & Copula 20k Tests
+    name: Rust On-Chain Gaussian, Copula & Spread 30k Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p policy-guardian --lib -- --nocapture
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/backtest-cascades.mjs
 
   keeper-tests:
     name: Keeper Safety Invariant Tests

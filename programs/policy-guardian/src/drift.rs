@@ -395,4 +395,48 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn test_validate_limit_price_adversarial_long_and_bounds() {
+        // Closing a Short (buying Long) at oracle $150 with 2% max slippage -> max_allowed = $153.00
+        assert!(validate_limit_price(
+            DriftPositionDirection::Long,
+            153_000_000,
+            150_000_000,
+            200,
+            0,
+            155_000_000,
+        )
+        .is_ok());
+        // Exceeding 2% slippage rejected
+        assert!(validate_limit_price(
+            DriftPositionDirection::Long,
+            153_000_001,
+            150_000_000,
+            200,
+            0,
+            155_000_000,
+        )
+        .is_err());
+        // Exceeding hard max_exec_price ceiling rejected even if within slippage
+        assert!(validate_limit_price(
+            DriftPositionDirection::Long,
+            152_000_000,
+            150_000_000,
+            200,
+            0,
+            151_500_000,
+        )
+        .is_err());
+        // Short hard floor rejected even if within slippage
+        assert!(validate_limit_price(
+            DriftPositionDirection::Short,
+            148_000_000,
+            150_000_000,
+            200,
+            149_000_000,
+            0,
+        )
+        .is_err());
+    }
 }
