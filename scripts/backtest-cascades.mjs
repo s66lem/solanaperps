@@ -41,6 +41,7 @@ function runBacktest(product, bars) {
 
   let taperEq = INITIAL_EQ, taperPeak = INITIAL_EQ, taperMaxDd = 0, taperLiqs = 0;
   let taperActiveFrac = 1.0, taperTranches = 0, spoofBlocked = 0;
+  let calmBarsAfterCut = 0, pmAmmHedgeSharesUsd = 0;
 
   for (let i = 0; i < bars.length; i++) {
     const b = bars[i];
@@ -98,26 +99,43 @@ function runBacktest(product, bars) {
     stopPeak = Math.max(stopPeak, stopEq);
     stopMaxDd = Math.max(stopMaxDd, ((stopPeak - stopEq) / stopPeak) * 100);
 
-    // Taper Gaussian Leaf-Drop Sleeve
-    let targetFrac = 1.0;
+    // Taper Gaussian Leaf-Drop + V2 Re-Entry Lockout + PREDICT pm-AMM Crash Hedge
+    let targetFrac = taperActiveFrac;
     if (eventProb >= 0.65 && depthUsdg < 150) {
       spoofBlocked += 1;
-      targetFrac = taperActiveFrac;
-    } else if (eventProb >= 0.80) {
-      targetFrac = 0.25;
-    } else if (eventProb >= 0.72) {
-      targetFrac = 0.50;
-    } else if (eventProb >= 0.65) {
-      targetFrac = 0.72;
-    } else if (eventProb < 0.52) {
-      targetFrac = 1.0;
+    } else if (eventProb >= 0.78) {
+      targetFrac = Math.min(taperActiveFrac, 0.10);
+      calmBarsAfterCut = 0;
+    } else if (eventProb >= 0.70) {
+      targetFrac = Math.min(taperActiveFrac, 0.30);
+      calmBarsAfterCut = 0;
+    } else if (eventProb >= 0.62) {
+      targetFrac = Math.min(taperActiveFrac, 0.55);
+      calmBarsAfterCut = 0;
+    } else if (eventProb < 0.44 && ddFromHigh < 0.03) {
+      calmBarsAfterCut += 1;
+      if (calmBarsAfterCut >= 6) targetFrac = 1.0;
     } else {
-      targetFrac = taperActiveFrac;
+      calmBarsAfterCut = 0;
     }
 
     if (targetFrac < taperActiveFrac) {
       taperTranches += 1;
       taperEq *= 1 - (taperActiveFrac - targetFrac) * LEVERAGE * 0.0012;
+      if (pmAmmHedgeSharesUsd === 0 && depthUsdg >= 150) {
+        const spend = taperEq * 0.018;
+        const execP = Math.min(0.92, eventProb + 0.025);
+        taperEq -= spend;
+        pmAmmHedgeSharesUsd = spend / execP;
+      }
+    }
+    if (pmAmmHedgeSharesUsd > 0) {
+      if (ddFromHigh >= 0.11) {
+        taperEq += pmAmmHedgeSharesUsd;
+        pmAmmHedgeSharesUsd = 0;
+      } else if (calmBarsAfterCut >= 6) {
+        pmAmmHedgeSharesUsd = 0;
+      }
     }
     taperActiveFrac = targetFrac;
     const effLev = LEVERAGE * taperActiveFrac;

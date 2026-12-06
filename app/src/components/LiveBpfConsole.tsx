@@ -1,0 +1,166 @@
+"use client";
+
+import React, { useState } from "react";
+import type { DevnetSimScenario } from "@/app/api/devnet-simulate/route";
+
+interface SimResponse {
+  cluster: string;
+  programId: string;
+  scenario: DevnetSimScenario;
+  title: string;
+  expectedOutcome: "PASS" | "REJECT";
+  succeeded: boolean;
+  verifiedAsExpected: boolean;
+  computeUnitsConsumed: number;
+  anchorError: string | null;
+  logs: string[];
+  rpcMs: number;
+  error?: string;
+}
+
+const SCENARIOS: Array<{ id: DevnetSimScenario; label: string; kind: "pass" | "attack" }> = [
+  { id: "copula_pass", label: "2-Pool Copula (141k CU)", kind: "pass" },
+  { id: "single_pass", label: "Deep FOMC Pool (46k CU)", kind: "pass" },
+  { id: "thin_spoof_6028", label: "Thin $600 Spoof (6028)", kind: "attack" },
+  { id: "copula_thin_leg_6028", label: "Copula Thin Leg (6028)", kind: "attack" },
+  { id: "zero_depth_6002", label: "Zero-Depth Gate (6002)", kind: "attack" },
+  { id: "spread_legs_6036", label: "V3 Spread Legs (6036)", kind: "attack" },
+];
+
+export function LiveBpfConsole() {
+  const [running, setRunning] = useState<DevnetSimScenario | null>(null);
+  const [result, setResult] = useState<SimResponse | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  async function runScenario(scenario: DevnetSimScenario) {
+    setRunning(scenario);
+    setErrMsg(null);
+    try {
+      const res = await fetch("/api/devnet-simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario }),
+      });
+      const json = (await res.json()) as SimResponse;
+      if (!res.ok || json.error) {
+        setErrMsg(json.error || `HTTP ${res.status}`);
+      } else {
+        setResult(json);
+      }
+    } catch {
+      setErrMsg("Devnet RPC simulation request failed.");
+    } finally {
+      setRunning(null);
+    }
+  }
+
+  return (
+    <div className="p-3 space-y-2.5 text-[11.5px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#0ECB81]" />
+          <span className="text-[#EAECEF] font-medium">
+            Live Solana Devnet sBPFv3 Validator Console
+          </span>
+          <span className="font-mono-num text-[10.5px] text-[#5E6673]">
+            Zero-Wallet Real `simulateTransaction` on `EQZDeUDM…Lwxc`
+          </span>
+        </div>
+        {result && (
+          <span className="font-mono-num text-[10.5px] text-[#848E9C]">
+            CU:{" "}
+            <span className="text-[#EAECEF] font-semibold">
+              {result.computeUnitsConsumed.toLocaleString()} / 200,000
+            </span>{" "}
+            · {result.rpcMs}ms Devnet RPC
+          </span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5 font-mono-num text-[11px]">
+        {SCENARIOS.map((s) => {
+          const isBusy = running === s.id;
+          const isActive = result?.scenario === s.id;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              disabled={running !== null}
+              onClick={() => runScenario(s.id)}
+              className={`px-2.5 py-1 rounded-[4px] border transition-colors cursor-pointer disabled:opacity-50 ${
+                s.kind === "pass"
+                  ? isActive
+                    ? "bg-[#0ECB81]/20 border-[#0ECB81] text-[#0ECB81]"
+                    : "bg-[#12161E] border-[#0ECB81]/40 text-[#0ECB81] hover:border-[#0ECB81]"
+                  : isActive
+                  ? "bg-[#F6465D]/20 border-[#F6465D] text-[#F6465D]"
+                  : "bg-[#12161E] border-[#F6465D]/40 text-[#F6465D] hover:border-[#F6465D]"
+              }`}
+            >
+              {isBusy ? "Running on Devnet…" : s.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {errMsg ? (
+        <div className="p-2.5 rounded-[5px] bg-[#F6465D]/10 border border-[#F6465D]/35 font-mono-num text-[11px] text-[#F6465D]">
+          {errMsg}
+        </div>
+      ) : result ? (
+        <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#1E2533] font-mono-num text-[10.5px] space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[#EAECEF] font-medium">{result.title}</span>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                result.verifiedAsExpected
+                  ? "bg-[#0ECB81]/15 text-[#0ECB81]"
+                  : "bg-[#F6465D]/15 text-[#F6465D]"
+              }`}
+            >
+              {result.expectedOutcome === "PASS"
+                ? result.succeeded
+                  ? "ON-CHAIN PASS ✓"
+                  : "UNEXPECTED ERR"
+                : !result.succeeded
+                ? "ATTACK BLOCKED ON-CHAIN ✓"
+                : "UNEXPECTED PASS"}
+            </span>
+          </div>
+          {result.anchorError && (
+            <div className="text-[#F6465D] break-all">{result.anchorError}</div>
+          )}
+          <div className="max-h-24 overflow-y-auto space-y-0.5 text-[#7A8496] leading-tight">
+            {result.logs.slice(0, 12).map((line, i) => (
+              <div
+                key={i}
+                className={
+                  line.includes("success")
+                    ? "text-[#0ECB81]"
+                    : line.includes("failed") || line.includes("AnchorError")
+                    ? "text-[#F6465D]"
+                    : ""
+                }
+              >
+                {line}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#1A1F29] font-mono-num text-[11px] text-[#687282] flex items-center justify-between">
+          <span>
+            Click any scenario above to execute real sBPFv3 Rust instructions against public Solana Devnet &amp; stream live BPF validator logs + exact Compute Units.
+          </span>
+          <button
+            type="button"
+            onClick={() => runScenario("copula_pass")}
+            className="ml-3 px-2.5 py-1 rounded bg-[#0ECB81]/15 border border-[#0ECB81]/40 text-[#0ECB81] hover:border-[#0ECB81] shrink-0 cursor-pointer"
+          >
+            Run 2-Pool Copula Now
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

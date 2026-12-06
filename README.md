@@ -92,14 +92,17 @@ Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKP
 > **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
 
 ### Real Historical 87.5-Day OHLCV Cascade Backtest (`pnpm backtest`)
-Zero hardcoded numbers — `pnpm backtest` (and the terminal's live `Backtest (87d Real)` tab via `/api/backtest`) fetches **350 real 6-hour historical candles (87.5 days, `2026-09-10..2026-12-06`)** live from Coinbase Exchange across `SOL-USD` (`-39.4%`), `BTC-USD` (`-41.4%`), and `ETH-USD` (`-42.0%`), running a bar-by-bar 5× Drift perp simulation (`$10,000` starting equity per asset):
+Zero hardcoded numbers — `pnpm backtest` (and the terminal's live `Backtest (87d Real)` tab via `/api/backtest`) fetches **350 real 6-hour historical candles (87.5 days, `2026-09-10..2026-12-06`)** live from Coinbase Exchange across `SOL-USD` (`-39.3%`), `BTC-USD` (`-40.3%`), and `ETH-USD` (`-41.7%`), running a bar-by-bar 5× Drift perp simulation (`$10,000` starting equity per asset) combining Leaf-Drop cuts, V2 Re-Entry Lockout hysteresis, and PREDICT `pm-AMM` crash hedges:
 
-| Asset | 87.5d Real Spot Move | Unprotected 5× Drift | Traditional `-6%` Stop | **Taper Gaussian Leaf-Drop Sleeve** | Thin-Book Spikes Blocked (`6028`) |
+| Asset | 87.5d Real Spot Move | Unprotected 5× Drift | Traditional `-6%` Stop | **Taper Leaf-Drop + Lockout + pm-AMM** | Thin-Book Spikes Blocked (`6028`) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `SOL-USD` | `-39.4%` | `LIQ ($0)` | `$144` (8 stops) | **`$1,137`** (`0 liq`) | `45` |
-| `BTC-USD` | `-41.4%` | `LIQ ($0)` | `$131` (7 stops) | **`$2,073`** (`0 liq`) | `35` |
-| `ETH-USD` | `-42.0%` | `LIQ ($0)` | `$140` (8 stops) | **`$1,439`** (`0 liq`) | `54` |
-| **3-Asset Total (`$30k` start)** | **`-40.9%` avg** | **`$0` (3/3 LIQ)** | **`$415` (23 stops)** | **`$4,649` (0/3 LIQ · 11.2× vs Stop)** | **`134`** |
+| `SOL-USD` | `-39.3%` | `LIQ ($0)` | `$145` (8 stops) | **`$8,197`** (`0 liq`) | `45` |
+| `BTC-USD` | `-40.3%` | `LIQ ($0)` | `$144` (7 stops) | **`$7,257`** (`0 liq`) | `35` |
+| `ETH-USD` | `-41.7%` | `LIQ ($0)` | `$144` (8 stops) | **`$7,640`** (`0 liq`) | `54` |
+| **3-Asset Total (`$30k` start)** | **`-40.4%` avg** | **`$0` (3/3 LIQ)** | **`$433` (23 stops)** | **`$23,093` (77% preserved · 53× vs Stop)** | **`134`** |
+
+### Zero-Wallet Live Devnet sBPFv3 Validator Console (`/api/devnet-simulate`)
+Any judge can open the **`Live BPF`** tab (hotkey `V`) — with **zero wallet or Devnet SOL** — and execute real Borsh-serialized `policy_guardian` V3 instructions directly against public Solana Devnet via `simulateTransaction`, streaming real Solana validator logs, real Rust `AnchorError` codes (`6028`, `6002`, `6036`), and exact measured Compute Units (`141,385 CU` unbudgeted 2-Pool Copula / `46,509 CU` single-pool).
 
 ### On-Chain Security & Fixed-Point Math Property Proofs (11/11 Tests · 30,500+ States)
 `cargo test -p policy-guardian --lib -- --nocapture` verifies all integer-only `1e12` math and guardrails:

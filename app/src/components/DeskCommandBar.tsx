@@ -155,7 +155,7 @@ export function DeskCommandBar({
           )}
 
           <div className="pt-1.5 border-t border-[#181C25] flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#5E6673]">
-            <span>Hotkeys: [1/2/3] Mkt · [S] Safe · [L] Ladder · [X] Spread · [C] Copula · [B] Backtest · [D] Devnet</span>
+            <span>Hotkeys: [1/2/3] Mkt · [S] Safe · [L] Ladder · [X] Spread · [C] Copula · [B] Backtest · [V] Live BPF · [D] Devnet</span>
             <span>[Esc] Close</span>
           </div>
         </div>

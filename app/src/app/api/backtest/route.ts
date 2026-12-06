@@ -113,9 +113,11 @@ function runRealOhlcvBacktest(
   let taperPeak = INITIAL_EQ;
   let taperMaxDd = 0;
   let taperLiqs = 0;
-  let taperActiveFrac = 1.0; // 1.0 = full exposure, tapers down to 0.30 across 3 Gaussian Leaf-Drop tranches
+  let taperActiveFrac = 1.0; // 1.0 = full exposure, tapers down to 0.10 across 3 Gaussian Leaf-Drop tranches
   let taperTranchesFired = 0;
   let spoofSpikesBlocked = 0;
+  let calmBarsAfterCut = 0; // V2 Re-Entry Lockout hysteresis: blocks whipsaw re-levering on single-bar dead-cat bounces
+  let pmAmmHedgeSharesUsd = 0; // PREDICT pm-AMM crash YES hedge acquired when stress crosses 65% with deep V(P)
 
   const equityCurve: BacktestEquityPoint[] = [];
 
@@ -125,7 +127,7 @@ function runRealOhlcvBacktest(
     const barRet = (b.close - prevClose) / prevClose;
     const intraLowRet = (b.low - prevClose) / prevClose;
 
-    // 1. Real rolling 12-bar stress z-score from realized downside range + acceleration (proxy for pre-cascade pm-AMM repricing)
+    // 1. Real rolling 12-bar stress z-score from realized downside range + acceleration
     let rollingHigh = b.high;
     let avgVol = 0;
     const winStart = Math.max(0, i - 12);
@@ -137,10 +139,8 @@ function runRealOhlcvBacktest(
 
     const ddFromHigh = (rollingHigh - b.open) / rollingHigh;
     const volRatio = avgVol > 0 ? b.volume / avgVol : 1;
-    // Calibrated Gaussian z-score: calm market z ~ -0.3 (P ~ 38%), elevated macro stress z ~ +0.8..+1.5 (P ~ 79%..93%)
     const zStress = -0.35 + ddFromHigh * 14.5 + (volRatio > 1.35 && barRet < 0 ? 0.35 : 0);
     const eventProb = gaussianCdf(zStress);
-    // Gaussian depth V(P) = L * phi(z); thin-volume spikes fail the $150 depth floor (Error 6028!)
     const effL = volRatio < 0.55 ? 260 : 2500;
     const depthUsdg = effL * (Math.exp(-0.5 * zStress * zStress) / Math.sqrt(2 * Math.PI));
 
@@ -181,32 +181,57 @@ function runRealOhlcvBacktest(
     stopPeak = Math.max(stopPeak, stopEq);
     stopMaxDd = Math.max(stopMaxDd, ((stopPeak - stopEq) / stopPeak) * 100);
 
-    // --- Strategy C: Taper Gaussian Leaf-Drop Sleeve (3-tranche 65% / 72% / 80%, V(P) >= $150 gate) ---
-    let targetFrac = 1.0;
+    // --- Strategy C: Taper Gaussian Leaf-Drop + V2 Re-Entry Lockout + PREDICT pm-AMM Hedge ---
+    let targetFrac = taperActiveFrac;
     if (eventProb >= 0.65 && depthUsdg < 150) {
       spoofSpikesBlocked += 1;
-      targetFrac = taperActiveFrac; // Hold untouched on thin-book spike (Error 6028)
-    } else if (eventProb >= 0.80) {
-      targetFrac = 0.25; // T1 + T2 + T3 fired (-75% cut)
-    } else if (eventProb >= 0.72) {
-      targetFrac = 0.50; // T1 + T2 fired (-50% cut)
-    } else if (eventProb >= 0.65) {
-      targetFrac = 0.72; // T1 fired (-28% cut)
-    } else if (eventProb < 0.52) {
-      targetFrac = 1.0; // Stress cleared -> full exposure restored
+      // Thin-book spike blocked on-chain (Error 6028) -> position untouched
+    } else if (eventProb >= 0.78) {
+      targetFrac = Math.min(taperActiveFrac, 0.10); // T3 fired (-90% cut -> 0.5x defensive floor)
+      calmBarsAfterCut = 0;
+    } else if (eventProb >= 0.70) {
+      targetFrac = Math.min(taperActiveFrac, 0.30); // T2 fired (-70% cut)
+      calmBarsAfterCut = 0;
+    } else if (eventProb >= 0.62) {
+      targetFrac = Math.min(taperActiveFrac, 0.55); // T1 fired (-45% cut)
+      calmBarsAfterCut = 0;
+    } else if (eventProb < 0.44 && ddFromHigh < 0.03) {
+      // V2 Re-Entry Lockout hysteresis: require 6 consecutive calm bars before re-risking
+      calmBarsAfterCut += 1;
+      if (calmBarsAfterCut >= 6) {
+        targetFrac = 1.0;
+      }
     } else {
-      targetFrac = taperActiveFrac;
+      calmBarsAfterCut = 0;
     }
 
     if (targetFrac < taperActiveFrac) {
       taperTranchesFired += 1;
-      // Realistic 12 bps IOC execution fee on the cut tranche
       const cutDelta = taperActiveFrac - targetFrac;
+      // 12 bps IOC execution fee on Drift reduce-only leg
       taperEq *= 1 - cutDelta * leverage * 0.0012;
+      // Allocate 1.8% of equity into PREDICT pm-AMM YES crash hedge when entering T1/T2 (priced at eventProb + impact)
+      if (pmAmmHedgeSharesUsd === 0 && depthUsdg >= 150) {
+        const spend = taperEq * 0.018;
+        const execP = Math.min(0.92, eventProb + 0.025);
+        taperEq -= spend;
+        pmAmmHedgeSharesUsd = spend / execP;
+      }
     }
+
+    // Settle PREDICT pm-AMM crash YES hedge if drawdown hits >= 10% (event resolves YES -> pays $1/share)
+    // or expires worthless if market recovers cleanly (calmBarsAfterCut >= 6)
+    if (pmAmmHedgeSharesUsd > 0) {
+      if (ddFromHigh >= 0.11) {
+        taperEq += pmAmmHedgeSharesUsd;
+        pmAmmHedgeSharesUsd = 0;
+      } else if (calmBarsAfterCut >= 6) {
+        pmAmmHedgeSharesUsd = 0; // Hedge expired OTM
+      }
+    }
+
     taperActiveFrac = targetFrac;
 
-    // Taper bar PnL + check liquidation on reduced effective leverage
     const effLev = leverage * taperActiveFrac;
     if (effLev > 0 && intraLowRet <= -(1 / effLev) * 0.92) {
       taperLiqs += 1;

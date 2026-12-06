@@ -35,6 +35,7 @@ import { DevnetProofDrawer } from "@/components/DevnetProofDrawer";
 import { SpreadTicketPanel } from "@/components/SpreadTicketPanel";
 import { CascadeBacktestPanel } from "@/components/CascadeBacktestPanel";
 import { ConvexPayoffSvg } from "@/components/ConvexPayoffSvg";
+import { LiveBpfConsole } from "@/components/LiveBpfConsole";
 
 const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((m) => m.WalletMultiButton),
@@ -129,8 +130,8 @@ const INITIAL_RULES: StandingRule[] = [
     perpMarketIndex: 0,
     side: "Long",
     baseSize: 12.5,
-    entryPrice: 69.4,
-    liqPrice: 54.8,
+    entryPrice: 60.4,
+    liqPrice: 48.2,
     watchingQuestion: "FOMC holds rates steady (May)",
     shortEvent: "FOMC steady (May)",
     pmAmmPoolAddress: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
@@ -154,8 +155,8 @@ const INITIAL_RULES: StandingRule[] = [
     perpMarketIndex: 0,
     side: "Long",
     baseSize: 12.5,
-    entryPrice: 69.4,
-    liqPrice: 54.8,
+    entryPrice: 60.4,
+    liqPrice: 48.2,
     watchingQuestion: "SOL ETF decision delayed past Q2",
     shortEvent: "SOL ETF delayed",
     pmAmmPoolAddress: "3qb25bZTvBzCWrrtRUJ79M9oiNVtWoeu1jT4KVWJbFym",
@@ -618,6 +619,8 @@ export default function TaperTerminalPage() {
         setTicketTab("spread");
       } else if (k === "b") {
         setBottomTab("backtest");
+      } else if (k === "v") {
+        setBottomTab("stress");
       } else if (k === "c") {
         setTicketTab("protect");
         setCopulaEnabled((v) => !v);
@@ -1771,7 +1774,7 @@ export default function TaperTerminalPage() {
                       ["depth", "Payoff & Depth"],
                       ["backtest", "Backtest (87d Real)"],
                       ["activity", `Activity (${auditLog.length})`],
-                      ["stress", "Stress"],
+                      ["stress", "Live BPF"],
                     ] as [BottomTab, string][]
                   ).map(([tab, label]) => (
                     <button
@@ -2211,132 +2214,8 @@ export default function TaperTerminalPage() {
                 </div>
               )}
 
-              {/* TAB 4: Stress & 4-Stage On-Chain Execution Pipeline */}
-              {bottomTab === "stress" && (
-                <div className="p-3.5 space-y-2.5 text-[12px]">
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center">
-                    <div className="md:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                      <label className="space-y-1">
-                        <div className="flex justify-between font-mono-num text-[11.5px]">
-                          <span className="text-[#848E9C] font-sans">Simulate Event Odds</span>
-                          <span className="text-[#60A5FA]">{(displayProb * 100).toFixed(0)}% YES</span>
-                        </div>
-                        <input
-                          type="range"
-                          min={5}
-                          max={95}
-                          value={Math.round(displayProb * 100)}
-                          onChange={(e) => setShockProb(Number(e.target.value) / 100)}
-                          className="w-full"
-                        />
-                      </label>
-                      <label className="space-y-1">
-                        <div className="flex justify-between font-mono-num text-[11.5px]">
-                          <span className="text-[#848E9C] font-sans">Simulate Pool Liquidity</span>
-                          <span className={breakdown.depthPasses ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                            {Math.round(shockLiqMult * 100)}% (${breakdown.currentDepthUsdg.toFixed(0)})
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.15}
-                          max={1.5}
-                          step={0.05}
-                          value={shockLiqMult}
-                          onChange={(e) => setShockLiqMult(Number(e.target.value))}
-                          className="w-full"
-                        />
-                      </label>
-                    </div>
-                    <div className="md:col-span-5 flex flex-wrap items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleSimulateExecution(false)}
-                        className="px-3 py-1.5 rounded-[5px] bg-[#1A202B] border border-[#2B3240] hover:border-[#0ECB81] text-[#EAECEF] font-medium cursor-pointer"
-                      >
-                        Simulate Valid Fill
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleSimulateExecution(true)}
-                        className="px-3 py-1.5 rounded-[5px] bg-[#1A202B] border border-[#2B3240] hover:border-[#F6465D] text-[#F6465D] font-medium cursor-pointer"
-                      >
-                        Test Thin Sweep
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShockProb(null);
-                          setShockLiqMult(1.0);
-                          setLeafDropDays(7.0);
-                          setStressTrace(null);
-                        }}
-                        className="px-2 py-1.5 text-[#5E6673] hover:text-[#EAECEF] cursor-pointer"
-                      >
-                        Reset
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* 4-Stage On-Chain Guardian State Machine Trace */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#181C25] font-mono-num text-[10.5px]">
-                    {[
-                      {
-                        step: "1. Depth Gate",
-                        ok: stressTrace ? stressTrace.mode === "fill" : breakdown.depthPasses,
-                        fail: stressTrace?.mode === "thin",
-                        detail: stressTrace
-                          ? `$${stressTrace.depthUsdg.toFixed(0)} vs $${ticketMinDepth}`
-                          : `$${breakdown.currentDepthUsdg.toFixed(0)} ≥ $${ticketMinDepth}`,
-                      },
-                      {
-                        step: "2. arm_protection",
-                        ok: stressTrace?.mode === "fill",
-                        fail: false,
-                        detail: stressTrace?.mode === "thin" ? "Halted (Err 6028)" : "Wait +4 slots (H1)",
-                      },
-                      {
-                        step: "3. Drift IOC CPI",
-                        ok: stressTrace?.mode === "fill",
-                        fail: false,
-                        detail:
-                          stressTrace?.mode === "fill"
-                            ? `${reduceSign}${ticketCutBase} ${assetTicker} · ${stressTrace.latencyMs}ms`
-                            : `Pyth ±${ticketSlippagePct}% cap`,
-                      },
-                      {
-                        step: "4. Post-CPI Lock",
-                        ok: stressTrace?.mode === "fill",
-                        fail: false,
-                        detail:
-                          stressTrace?.mode === "fill"
-                            ? "Consumed · Replay blocked"
-                            : "|size_after| < |before|",
-                      },
-                    ].map((s) => (
-                      <div
-                        key={s.step}
-                        className={`px-2.5 py-1.5 rounded-[4px] border ${
-                          s.fail
-                            ? "bg-[#F6465D]/10 border-[#F6465D]/45"
-                            : s.ok
-                            ? "bg-[#0ECB81]/10 border-[#0ECB81]/35"
-                            : "bg-[#12161E] border-[#1D2330]"
-                        }`}
-                      >
-                        <div
-                          className={`font-medium ${
-                            s.fail ? "text-[#F6465D]" : s.ok ? "text-[#0ECB81]" : "text-[#EAECEF]"
-                          }`}
-                        >
-                          {s.step}
-                        </div>
-                        <div className="text-[#848E9C] truncate mt-0.5">{s.detail}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {/* TAB 4: Live Solana Devnet sBPFv3 Validator Console (Zero-Wallet Real simulateTransaction) */}
+              {bottomTab === "stress" && <LiveBpfConsole />}
             </div>
 
             {/* Bottom Institutional Execution & Telemetry Bar (anchors tall 1200px viewports cleanly) */}
