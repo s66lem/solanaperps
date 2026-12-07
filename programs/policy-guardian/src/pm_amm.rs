@@ -350,27 +350,44 @@ fn exp_neg(z: u128) -> Result<u128> {
         squarings += 1;
     }
 
-    let r2 = fp_mul(r, r)?;
-    let r3 = fp_mul(r2, r)?;
-    let r4 = fp_mul(r3, r)?;
-    let r5 = fp_mul(r4, r)?;
-    let r6 = fp_mul(r5, r)?;
-    let r7 = fp_mul(r6, r)?;
+    // Convert z (1e12 scale) -> Q40: z_q40 = z * (2^40 / 1e12)
+    // Exact multiplier: round((2^40 << 32) / 1e12) = 4_722_366_483 (error < 1e-10)
+    const SCALE_TO_Q40_MUL: u128 = 4_722_366_483;
+    const Q40: u128 = 1u128 << 40;
+    // 1 / ln(2) in Q40 = round(1.4426950408889634 * 2^40)
+    const INV_LN2_Q40: u128 = 1_586_259_963_120;
+    // ln(2) in Q40 = round(0.6931471805599453 * 2^40)
+    const LN2_Q40: u128 = 762_123_275_239;
 
-    let mut result: i128 = PM_AMM_SCALE_I128;
-    result -= r as i128;
-    result += (r2 / 2) as i128;
-    result -= (r3 / 6) as i128;
-    result += (r4 / 24) as i128;
-    result -= (r5 / 120) as i128;
-    result += (r6 / 720) as i128;
-    result -= (r7 / 5040) as i128;
+    // 1/k! in Q40 (for k = 2..=6)
+    const C2: u128 = 549_755_813_888; // 1/2
+    const C3: u128 = 183_251_937_963; // 1/6
+    const C4: u128 = 45_812_984_491;  // 1/24
+    const C5: u128 = 9_162_596_898;   // 1/120
+    const C6: u128 = 1_527_099_483;   // 1/720
+    const C7: u128 = 218_157_069;     // 1/5040
 
-    let mut val = if result < 0 { 0u128 } else { result as u128 };
-    for _ in 0..squarings {
-        val = fp_mul(val, val)?;
+    let z_q40 = (z * SCALE_TO_Q40_MUL) >> 32;
+    // Split z = k * ln(2) + r where k = floor(z / ln2), r in [0, ln2)
+    let k = ((z_q40 * INV_LN2_Q40) >> 80) as u32;
+    if k >= 58 {
+        return Ok(0);
     }
-    Ok(val)
+    let r = z_q40.saturating_sub((k as u128) * LN2_Q40);
+
+    // Alternating Horner polynomial for exp(-r) on r in [0, 0.6932):
+    // 1 - r * (1 - r * (1/2 - r * (1/6 - r * (1/24 - r * (1/120 - r * (1/720 - r/5040))))))
+    let p = C6.saturating_sub((r * C7) >> 40);
+    let p = C5.saturating_sub((r * p) >> 40);
+    let p = C4.saturating_sub((r * p) >> 40);
+    let p = C3.saturating_sub((r * p) >> 40);
+    let p = C2.saturating_sub((r * p) >> 40);
+    let p = Q40.saturating_sub((r * p) >> 40);
+    let exp_r_q40 = Q40.saturating_sub((r * p) >> 40);
+
+    let val_q40 = exp_r_q40 >> k;
+    // Convert Q40 back to 1e12 scale: (val_q40 * 1e12) >> 40
+    Ok((val_q40 * PM_AMM_SCALE) >> 40)
 }
 
 /// On-chain 128-bit integer fixed-point Bivariate Standard Normal CDF Phi_2(z1, z2; rho)
