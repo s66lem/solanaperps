@@ -133,6 +133,30 @@ pub struct PmAmmFastQuote {
     pub cdf_q28: u64,
 }
 
+/// 64-entry .rodata LUT for round(sqrt((i + 0.5) / 64) * 2^30), refined by 1 Newton step for Leaf-Drop
+static SQRT_Q30_LUT: [u32; 64] = [
+    94_906_266, 164_382_474, 212_216_861, 251_098_377, 284_718_797, 314_768_473, 342_189_407, 367_570_386,
+    391_308_558, 413_686_821, 434_915_146, 455_154_460, 474_531_328, 493_147_422, 511_085_882, 528_415_724,
+    545_194_988, 561_473_039, 577_292_276, 592_689_439, 607_696_610, 622_342_002, 636_650_584, 650_644_577,
+    664_343_859, 677_766_303, 690_928_043, 703_843_704, 716_526_592, 728_988_859, 741_241_630, 753_295_130,
+    765_158_775, 776_841_264, 788_350_651, 799_694_409, 810_879_489, 821_912_370, 832_799_101, 843_545_340,
+    854_156_391, 864_637_229, 874_992_535, 885_226_714, 895_343_919, 905_348_072, 915_242_881, 925_031_853,
+    934_718_315, 944_305_420, 953_796_165, 963_193_399, 972_499_831, 981_718_045, 990_850_503, 999_899_554,
+    1_008_867_442, 1_017_756_314, 1_026_568_221, 1_035_305_130, 1_043_968_922, 1_052_561_404, 1_061_084_307, 1_069_539_296,
+];
+
+/// Fast Q30 sqrt for `ratio_q30 in (0, 2^30]` via 64-entry LUT + 1 Newton step (1 div64 instead of 6).
+#[inline(always)]
+fn sqrt_q30_fast(ratio_q30: u64) -> u64 {
+    let idx = (ratio_q30 >> 24) as usize;
+    if idx >= 1 && idx < 64 {
+        let s0 = SQRT_Q30_LUT[idx] as u64;
+        (s0.wrapping_add((ratio_q30 << 30) / s0)) >> 1
+    } else {
+        isqrt_u64(ratio_q30 << 30)
+    }
+}
+
 /// Zero-copy pure-64-bit quote evaluation for `arm_protection` and `pm_amm_hedge`.
 /// Eliminates all intermediate 1e12 <-> Q28 <-> Q24 conversions and avoids computing `l_eff_raw / l_init_raw`
 /// by deriving `liq_ratio_bps` directly from `sqrt((T - t) / (T - t_0))`.
@@ -197,7 +221,7 @@ pub fn evaluate_pool_bytes_fast(
             if rem_u < (1u64 << 33) && base_raw >= 1_000_000 && base_raw < (1u128 << 34) {
                 let ratio_q30 = (rem_u << 30) / dur_u;
                 if ratio_q30 > 0 {
-                    let sqrt_q30 = isqrt_u64(ratio_q30 << 30);
+                    let sqrt_q30 = sqrt_q30_fast(ratio_q30);
                     let l_u = ((base_raw as u64).wrapping_mul(sqrt_q30)) >> 30;
                     if l_u >= 1_000_000 {
                         let lr = ((sqrt_q30.wrapping_mul(BPS_DENOMINATOR as u64)) >> 30)
@@ -694,22 +718,20 @@ fn isqrt_u64(n: u64) -> u64 {
     x
 }
 
-/// 6-point Gauss-Legendre nodes t_k in (0, 1) and fused weights w_k / (2*pi) in Q24 (.rodata)
-static GL6_T_Q24: [u32; 6] = [
-    566_487,
-    2_841_982,
-    6_386_925,
-    10_390_291,
-    13_935_234,
-    16_210_729,
+/// 5-point Gauss-Legendre nodes t_k in (0, 1) and fused weights w_k / (2*pi) in Q24 (.rodata)
+static GL5_T_Q24: [u32; 5] = [
+    787_020,
+    3_871_600,
+    8_388_608,
+    12_905_616,
+    15_990_196,
 ];
-static GL6_W2PI_Q24: [u32; 6] = [
-    228_733,
-    481_649,
-    624_706,
-    624_706,
-    481_649,
-    228_733,
+static GL5_W2PI_Q24: [u32; 5] = [
+    316_318,
+    639_012,
+    759_517,
+    639_012,
+    316_318,
 ];
 /// 64-entry .rodata LUT for round(2^24 / sqrt(1 - (i + 0.5) / 64)), refined by 1 NR step
 static RSQRT_LUT: [u32; 64] = [
@@ -746,8 +768,8 @@ fn bivariate_copula_q24(a: i64, b: i64, p1_q28: u64, p2_q28: u64, rho_bps: i16) 
     let rho_q24: i64 = ((rho_bps as i64).wrapping_mul(1_759_218_604i64)) >> 20;
     let mut integral_q24: u64 = 0;
 
-    for k in 0..6 {
-        let r = rho_q24.wrapping_mul(GL6_T_Q24[k] as i64) >> 24;
+    for k in 0..5 {
+        let r = rho_q24.wrapping_mul(GL5_T_Q24[k] as i64) >> 24;
         let ru = r.unsigned_abs();
         let r2 = ru.wrapping_mul(ru) >> 24;
         let omr2 = Q24.saturating_sub(r2);
@@ -768,7 +790,7 @@ fn bivariate_copula_q24(a: i64, b: i64, p1_q28: u64, p2_q28: u64, rho_bps: i16) 
             continue;
         }
         let exp_q24 = exp_neg_q28(exp_arg_q28) >> 4;
-        let term_q24 = (((GL6_W2PI_Q24[k] as u64).wrapping_mul(inv_sqrt) >> 24)
+        let term_q24 = (((GL5_W2PI_Q24[k] as u64).wrapping_mul(inv_sqrt) >> 24)
             .wrapping_mul(exp_q24))
             >> 24;
         integral_q24 = integral_q24.wrapping_add(term_q24);
