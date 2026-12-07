@@ -138,6 +138,18 @@ impl PmAmmPoolState {
         if remaining >= total_duration {
             return Ok(self.initial_liquidity);
         }
+        // Native 64-bit Q30 ratio + hardware u64 isqrt: zero 128-bit divisions
+        let rem_u = remaining as u64;
+        let dur_u = total_duration as u64;
+        if rem_u < (1u64 << 33) {
+            let ratio_q30 = (rem_u << 30) / dur_u;
+            let sqrt_q30 = isqrt_u64(ratio_q30 << 30) as u128;
+            return self
+                .initial_liquidity
+                .checked_mul(sqrt_q30)
+                .map(|v| v >> 30)
+                .ok_or_else(|| error!(PolicyGuardianError::MathOverflow));
+        }
         let ratio = (remaining as u128)
             .checked_mul(PM_AMM_SCALE)
             .ok_or(PolicyGuardianError::MathOverflow)?
@@ -261,6 +273,37 @@ fn fp_div_signed(a: i128, b: i128) -> Result<i128> {
     Ok(num / b)
 }
 
+/// Fast division-free exp(-z_q40) for Q40-scaled z >= 0 -> Q40 result in [0, 2^40].
+#[inline]
+fn exp_neg_q40(z_q40: u128) -> u128 {
+    const Q40: u128 = 1u128 << 40;
+    const INV_LN2_Q40: u128 = 1_586_259_963_120;
+    const LN2_Q40: u128 = 762_123_275_239;
+    const C2: u128 = 549_755_813_888;
+    const C3: u128 = 183_251_937_963;
+    const C4: u128 = 45_812_984_491;
+    const C5: u128 = 9_162_596_898;
+    const C6: u128 = 1_527_099_483;
+    const C7: u128 = 218_157_069;
+
+    if z_q40 == 0 {
+        return Q40;
+    }
+    let k = ((z_q40 * INV_LN2_Q40) >> 80) as u32;
+    if k >= 58 {
+        return 0;
+    }
+    let r = z_q40.saturating_sub((k as u128) * LN2_Q40);
+    let p = C6.saturating_sub((r * C7) >> 40);
+    let p = C5.saturating_sub((r * p) >> 40);
+    let p = C4.saturating_sub((r * p) >> 40);
+    let p = C3.saturating_sub((r * p) >> 40);
+    let p = C2.saturating_sub((r * p) >> 40);
+    let p = Q40.saturating_sub((r * p) >> 40);
+    let exp_r = Q40.saturating_sub((r * p) >> 40);
+    exp_r >> k
+}
+
 fn fp_sqrt(a: u128) -> Result<u128> {
     if a == 0 {
         return Ok(0);
@@ -284,14 +327,16 @@ pub fn gaussian_pdf(x: i128) -> Result<u128> {
     if x.abs() > MAX_ABS_GAUSSIAN_INPUT {
         return Ok(0);
     }
-    let abs_x = x.unsigned_abs();
-    let x2 = fp_mul(abs_x, abs_x)?;
-    let exp_val = exp_neg(x2 / 2)?;
-    fp_mul(INV_SQRT_2PI, exp_val)
+    const SCALE_TO_Q40_MUL: u128 = 4_722_366_483;
+    const INV_SQRT_2PI_Q40: u128 = 438_639_463_482; // round(0.3989422804014327 * 2^40)
+    let abs_q40 = (x.unsigned_abs() * SCALE_TO_Q40_MUL) >> 32;
+    let half_x2_q40 = (abs_q40 * abs_q40) >> 41;
+    let phi_q40 = (INV_SQRT_2PI_Q40 * exp_neg_q40(half_x2_q40)) >> 40;
+    Ok((phi_q40 * PM_AMM_SCALE) >> 40)
 }
 
-/// Standard normal CDF Phi(x) and PDF phi(x) together via Abramowitz & Stegun 26.2.17
-/// (error < 7.5e-8). Computes phi(x) once and reuses it for both Phi(x) and pool depth V(P).
+/// Standard normal CDF Phi(x) and PDF phi(x) together via Q40 Abramowitz & Stegun 26.2.17
+/// (error < 7.5e-8). Zero 128-bit divisions (1 native u64 hardware div + bit-shifts).
 pub fn gaussian_cdf_and_pdf(x: i128) -> Result<(u128, u128)> {
     if x < -MAX_ABS_GAUSSIAN_INPUT {
         return Ok((0, 0));
@@ -300,35 +345,45 @@ pub fn gaussian_cdf_and_pdf(x: i128) -> Result<(u128, u128)> {
         return Ok((PM_AMM_SCALE, 0));
     }
 
+    const SCALE_TO_Q40_MUL: u128 = 4_722_366_483;
+    const INV_SQRT_2PI_Q40: u128 = 438_639_463_482;
+    const P_Q40: u128 = 254_692_967_589;     // 0.2316419 * 2^40
+    const B1_Q40: i128 = 351_163_710_180;    // 0.31938153 * 2^40
+    const B2_Q40: i128 = -392_045_890_997;   // -0.356563782 * 2^40
+    const B3_Q40: i128 = 1_958_755_782_007;  // 1.781477937 * 2^40
+    const B4_Q40: i128 = -2_002_491_941_747; // -1.821255978 * 2^40
+    const B5_Q40: i128 = 1_462_652_733_707;  // 1.330274429 * 2^40
+
     let is_negative = x < 0;
-    let abs_x = x.unsigned_abs();
+    let abs_q40 = (x.unsigned_abs() * SCALE_TO_Q40_MUL) >> 32;
+    let px_q40 = (P_Q40 * abs_q40) >> 40;
+    // Native 64-bit hardware div: (1 + px) in Q30 <= ~3 * 2^30; (1 << 60) / denom -> Q30 -> << 10 = Q40
+    let denom_q30 = ((1u128 << 30) + (px_q40 >> 10)) as u64;
+    let t_q40 = (((1u64 << 60) / denom_q30) as i128) << 10;
 
-    let p: u128 = 231_641_900_000;
-    let b1: i128 = 319_381_530_000;
-    let b2: i128 = -356_563_782_000;
-    let b3: i128 = 1_781_477_937_000;
-    let b4: i128 = -1_821_255_978_000;
-    let b5: i128 = 1_330_274_429_000;
+    let inner = B4_Q40 + ((B5_Q40 * t_q40) >> 40);
+    let inner = B3_Q40 + ((inner * t_q40) >> 40);
+    let inner = B2_Q40 + ((inner * t_q40) >> 40);
+    let inner = B1_Q40 + ((inner * t_q40) >> 40);
+    let poly_q40 = (inner * t_q40) >> 40;
 
-    let px = fp_mul(p, abs_x)?;
-    let t = fp_div(PM_AMM_SCALE, PM_AMM_SCALE + px)? as i128;
+    let half_x2_q40 = (abs_q40 * abs_q40) >> 41;
+    let phi_q40 = (INV_SQRT_2PI_Q40 * exp_neg_q40(half_x2_q40)) >> 40;
+    let tail_q40 = ((phi_q40 as i128) * poly_q40) >> 40;
+    let tail_u = if tail_q40 < 0 {
+        0u128
+    } else {
+        ((tail_q40 as u128) * PM_AMM_SCALE) >> 40
+    }
+    .min(PM_AMM_SCALE);
 
-    let inner = b4 + fp_mul_signed(b5, t)?;
-    let inner = b3 + fp_mul_signed(inner, t)?;
-    let inner = b2 + fp_mul_signed(inner, t)?;
-    let inner = b1 + fp_mul_signed(inner, t)?;
-    let poly = fp_mul_signed(inner, t)?;
-
-    let phi_x = gaussian_pdf(abs_x as i128)?;
-    let tail = fp_mul_signed(phi_x as i128, poly)?;
-    let tail_u = if tail < 0 { 0u128 } else { (tail as u128).min(PM_AMM_SCALE) };
-
+    let phi_fp = (phi_q40 * PM_AMM_SCALE) >> 40;
     let cdf = if is_negative {
         tail_u
     } else {
         PM_AMM_SCALE.saturating_sub(tail_u)
     };
-    Ok((cdf, phi_x))
+    Ok((cdf, phi_fp))
 }
 
 /// Standard normal CDF Phi(x) via Abramowitz & Stegun 26.2.17 (error < 7.5e-8).
@@ -491,14 +546,13 @@ pub fn gaussian_bivariate_cdf_with_marginals(
 
         let two_r_ab = (((r as i128) * (two_ab as i128)) >> 30) as i64;
         let quad = (a2_b2 - two_r_ab).max(0) as u64;
-        // exp_arg in 1e12 = (quad / (2 * omr2)) * 1e12.
-        // Scale quad*5e11 using native u64 when small, else u128 fallback.
-        let exp_arg_fp = ((quad as u128) * (PM_AMM_SCALE / 2)) / (omr2 as u128);
-        if exp_arg_fp > 40 * PM_AMM_SCALE {
+        // Native 64-bit hardware div: quad <= 144 * 2^30 < 2^38, so quad << 25 < 2^63 fits in u64!
+        // (quad << 25) / omr2 = (quad / omr2) in Q25 -> << 14 = quad / (2 * omr2) in Q40!
+        let exp_arg_q40 = (((quad << 25) / omr2) as u128) << 14;
+        if exp_arg_q40 > (40u128 << 40) {
             continue;
         }
-        let exp_fp = exp_neg(exp_arg_fp)?;
-        let exp_q30 = ((exp_fp * (TO_Q30_MUL as u128)) >> 32) as u64;
+        let exp_q30 = (exp_neg_q40(exp_arg_q40) >> 10) as u64;
 
         // Native 64-bit hardware div: INV_2PI_Q30 << 30 < 2^58
         let coeff_q30 = (INV_2PI_Q30 << 30) / sqrt_omr2;
