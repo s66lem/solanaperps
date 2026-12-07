@@ -8,7 +8,8 @@ use crate::constants::{
 };
 use crate::errors::PolicyGuardianError;
 use crate::pm_amm::{
-    evaluate_pool_bytes_fast, gaussian_bivariate_cdf_fast_bps, parse_token_account_amount,
+    bytes32_eq, evaluate_pool_bytes_fast, gaussian_bivariate_cdf_fast_bps,
+    parse_token_account_amount, pk_eq, pk_is_zero,
 };
 use crate::state::{PmAmmHedgeExecuted, ProtectionPolicy, TriggerDirection};
 
@@ -207,11 +208,11 @@ pub fn execute_hedge_handler<'info>(
             clock.unix_timestamp,
         )?;
         require!(
-            &pool_data[8..40] == ctx.accounts.pm_amm_market.key.as_ref(),
+            bytes32_eq(&pool_data[8..40], ctx.accounts.pm_amm_market.key.as_ref()),
             PolicyGuardianError::InvalidPmAmmPool
         );
         require!(
-            &pool_data[104..136] == ctx.accounts.pm_amm_collateral_reserve.key.as_ref(),
+            bytes32_eq(&pool_data[104..136], ctx.accounts.pm_amm_collateral_reserve.key.as_ref()),
             PolicyGuardianError::InvalidPmAmmReserve
         );
         q
@@ -232,7 +233,7 @@ pub fn execute_hedge_handler<'info>(
     }
 
     let mut effective_prob_bps = pm_quote.prob_bps;
-    if policy.secondary_pm_amm_pool != Pubkey::default() {
+    if !pk_is_zero(&policy.secondary_pm_amm_pool) {
         require!(
             ctx.remaining_accounts.len() >= 3,
             PolicyGuardianError::MissingSecondaryPoolAccounts
@@ -240,9 +241,8 @@ pub fn execute_hedge_handler<'info>(
         let sec_pool_info = &ctx.remaining_accounts[0];
         let sec_yes_info = &ctx.remaining_accounts[1];
         let sec_no_info = &ctx.remaining_accounts[2];
-        require_keys_eq!(
-            sec_pool_info.key(),
-            policy.secondary_pm_amm_pool,
+        require!(
+            pk_eq(sec_pool_info.key, &policy.secondary_pm_amm_pool),
             PolicyGuardianError::InvalidPmAmmPool
         );
         let sec_quote = {

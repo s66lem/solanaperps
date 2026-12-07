@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, POLICY_SEED};
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{evaluate_pool_bytes_fast, gaussian_bivariate_cdf_fast_bps};
+use crate::pm_amm::{evaluate_pool_bytes_fast, gaussian_bivariate_cdf_fast_bps, pk_eq, pk_is_zero};
 use crate::state::{PolicyArmed, ProtectionPolicy, TriggerDirection};
 
 /// Two-phase anti-flash-loan arming instruction (Audit H1).
@@ -44,9 +44,9 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
     require!(policy.active, PolicyGuardianError::PolicyInactive);
     // Permissionless crank mode when `policy.keeper == Pubkey::default()`
     require!(
-        policy.keeper == Pubkey::default()
-            || ctx.accounts.keeper.key() == policy.keeper
-            || ctx.accounts.keeper.key() == policy.owner,
+        pk_is_zero(&policy.keeper)
+            || pk_eq(ctx.accounts.keeper.key, &policy.keeper)
+            || pk_eq(ctx.accounts.keeper.key, &policy.owner),
         PolicyGuardianError::UnauthorizedCaller
     );
     if policy.expiry_ts > 0 {
@@ -57,15 +57,13 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
     }
 
     #[cfg(not(feature = "custom-program-ids"))]
-    require_keys_eq!(
-        *ctx.accounts.pm_amm_pool.owner,
-        PM_AMM_PROGRAM_ID,
+    require!(
+        pk_eq(ctx.accounts.pm_amm_pool.owner, &PM_AMM_PROGRAM_ID),
         PolicyGuardianError::InvalidPmAmmPool
     );
 
-    require_keys_eq!(
-        ctx.accounts.pm_amm_pool.key(),
-        policy.pm_amm_pool,
+    require!(
+        pk_eq(ctx.accounts.pm_amm_pool.key, &policy.pm_amm_pool),
         PolicyGuardianError::InvalidPmAmmPool
     );
 
@@ -101,7 +99,7 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
     // Optional 2-Pool Gaussian Copula Composite Trigger:
     // Reads [secondary_pool, secondary_yes_reserve, secondary_no_reserve] from remaining_accounts[0..3],
     // enforces independent Gaussian depth gate V_2(P_2), and evaluates joint Phi_2(z1, z2; rho).
-    let effective_prob_bps = if policy.secondary_pm_amm_pool != Pubkey::default() {
+    let effective_prob_bps = if !pk_is_zero(&policy.secondary_pm_amm_pool) {
         require!(
             ctx.remaining_accounts.len() >= 3,
             PolicyGuardianError::MissingSecondaryPoolAccounts
@@ -111,14 +109,12 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
         let sec_no_acc = &ctx.remaining_accounts[2];
 
         #[cfg(not(feature = "custom-program-ids"))]
-        require_keys_eq!(
-            *sec_pool_acc.owner,
-            PM_AMM_PROGRAM_ID,
+        require!(
+            pk_eq(sec_pool_acc.owner, &PM_AMM_PROGRAM_ID),
             PolicyGuardianError::InvalidPmAmmPool
         );
-        require_keys_eq!(
-            sec_pool_acc.key(),
-            policy.secondary_pm_amm_pool,
+        require!(
+            pk_eq(sec_pool_acc.key, &policy.secondary_pm_amm_pool),
             PolicyGuardianError::InvalidPmAmmPool
         );
 

@@ -109,6 +109,35 @@ pub fn parse_pm_amm_pool(data: &[u8]) -> Result<PmAmmPoolState> {
     })
 }
 
+/// Zero-syscall 32-byte equality using 4 native `u64` loads + XOR-OR (~12 CU vs ~105 CU `sol_memcmp_` syscall).
+#[inline(always)]
+pub fn bytes32_eq(a: &[u8], b: &[u8]) -> bool {
+    let a0 = u64::from_le_bytes([a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]]);
+    let b0 = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+    let a1 = u64::from_le_bytes([a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]]);
+    let b1 = u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+    let a2 = u64::from_le_bytes([a[16], a[17], a[18], a[19], a[20], a[21], a[22], a[23]]);
+    let b2 = u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]);
+    let a3 = u64::from_le_bytes([a[24], a[25], a[26], a[27], a[28], a[29], a[30], a[31]]);
+    let b3 = u64::from_le_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]]);
+    ((a0 ^ b0) | (a1 ^ b1) | (a2 ^ b2) | (a3 ^ b3)) == 0
+}
+
+#[inline(always)]
+pub fn pk_eq(a: &Pubkey, b: &Pubkey) -> bool {
+    bytes32_eq(a.as_ref(), b.as_ref())
+}
+
+#[inline(always)]
+pub fn pk_is_zero(a: &Pubkey) -> bool {
+    let b = a.as_ref();
+    let w0 = u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+    let w1 = u64::from_le_bytes([b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]]);
+    let w2 = u64::from_le_bytes([b[16], b[17], b[18], b[19], b[20], b[21], b[22], b[23]]);
+    let w3 = u64::from_le_bytes([b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]]);
+    (w0 | w1 | w2 | w3) == 0
+}
+
 /// Exact bit-for-bit `x / 1_000_000_000_000` using `1e12 = 4096 * 244_140_625`.
 /// Replaces ~450-CU SBF `__udivti3` software division with 1 shift + 1-CU hardware `u64` div
 /// for all `x < 2^76` (~$75B USDG liquidity).
@@ -170,12 +199,22 @@ pub fn evaluate_pool_bytes_fast(
     current_time: i64,
 ) -> Result<PmAmmFastQuote> {
     require!(
-        pool_data.len() >= PM_AMM_POOL_LEN && pool_data[0..8] == PM_AMM_POOL_ACCOUNT_DISC,
+        pool_data.len() >= PM_AMM_POOL_LEN
+            && u64::from_le_bytes([
+                pool_data[0],
+                pool_data[1],
+                pool_data[2],
+                pool_data[3],
+                pool_data[4],
+                pool_data[5],
+                pool_data[6],
+                pool_data[7],
+            ]) == u64::from_le_bytes(PM_AMM_POOL_ACCOUNT_DISC),
         PolicyGuardianError::InvalidPmAmmPool
     );
     require!(
-        &pool_data[40..72] == expected_yes_key.as_ref()
-            && &pool_data[72..104] == expected_no_key.as_ref(),
+        bytes32_eq(&pool_data[40..72], expected_yes_key.as_ref())
+            && bytes32_eq(&pool_data[72..104], expected_no_key.as_ref()),
         PolicyGuardianError::InvalidPmAmmReserve
     );
     let yes_amount = parse_token_account_amount(yes_data)?;
@@ -304,12 +343,22 @@ pub fn evaluate_pool_bytes_quote(
     current_time: i64,
 ) -> Result<PmAmmQuoteSnapshot> {
     require!(
-        pool_data.len() >= PM_AMM_POOL_LEN && pool_data[0..8] == PM_AMM_POOL_ACCOUNT_DISC,
+        pool_data.len() >= PM_AMM_POOL_LEN
+            && u64::from_le_bytes([
+                pool_data[0],
+                pool_data[1],
+                pool_data[2],
+                pool_data[3],
+                pool_data[4],
+                pool_data[5],
+                pool_data[6],
+                pool_data[7],
+            ]) == u64::from_le_bytes(PM_AMM_POOL_ACCOUNT_DISC),
         PolicyGuardianError::InvalidPmAmmPool
     );
     require!(
-        &pool_data[40..72] == expected_yes_key.as_ref()
-            && &pool_data[72..104] == expected_no_key.as_ref(),
+        bytes32_eq(&pool_data[40..72], expected_yes_key.as_ref())
+            && bytes32_eq(&pool_data[72..104], expected_no_key.as_ref()),
         PolicyGuardianError::InvalidPmAmmReserve
     );
     let yes_amount = parse_token_account_amount(yes_data)?;
@@ -623,7 +672,7 @@ pub fn gaussian_pdf(x: i128) -> Result<u128> {
 
 /// Pure native 64-bit Q28 Abramowitz & Stegun 26.2.17 CDF & PDF kernel.
 /// Input `abs_q28 <= 8 * 2^28`, returns `(cdf_q28, phi_q28)` in `[0, 2^28]` (zero u128, zero overflow checks).
-#[inline(never)]
+#[inline]
 fn gaussian_cdf_and_pdf_q28(abs_q28: u64, is_negative: bool) -> (u64, u64) {
     const Q28: u64 = 1u64 << 28;
     const INV_SQRT_2PI_Q28: u64 = 107_090_253;
@@ -747,7 +796,7 @@ static RSQRT_LUT: [u32; 64] = [
 
 /// Pure 64-bit Q24 Gauss-Legendre bivariate copula core -> returns `joint_q24` in `[0, 2^24]`.
 /// Zero u128/i128, zero divisions inside loop, zero overflow-check branches (all intermediates < 2^60).
-#[inline(never)]
+#[inline]
 fn bivariate_copula_q24(a: i64, b: i64, p1_q28: u64, p2_q28: u64, rho_bps: i16) -> Result<u64> {
     require!(
         rho_bps.abs() <= MAX_COPULA_CORR_BPS,
