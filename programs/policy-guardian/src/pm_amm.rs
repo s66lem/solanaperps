@@ -178,46 +178,63 @@ impl PmAmmPoolState {
         let l_eff = self.effective_liquidity(current_time)?;
         require!(l_eff > 0, PolicyGuardianError::PmAmmZeroLiquidity);
 
-        let x_scaled = (yes_reserve_amount as u128)
-            .checked_mul(PM_AMM_SCALE)
-            .ok_or(PolicyGuardianError::MathOverflow)?;
-        let y_scaled = (no_reserve_amount as u128)
-            .checked_mul(PM_AMM_SCALE)
-            .ok_or(PolicyGuardianError::MathOverflow)?;
-
-        let diff = (y_scaled as i128)
-            .checked_sub(x_scaled as i128)
-            .ok_or(PolicyGuardianError::MathOverflow)?;
-
-        // Audit Low #2: saturate extreme |z| > 8 before multiplying by SCALE so huge pools never overflow
-        let z = if diff.unsigned_abs() > l_eff.saturating_mul(8) {
-            if diff > 0 {
-                MAX_ABS_GAUSSIAN_INPUT
+        // Fast native u64 path for pools up to ~$10B USDG (eliminates ~8 software u128 divisions/pool)
+        let l_eff_raw = l_eff / PM_AMM_SCALE;
+        let z = if l_eff_raw > 0 && l_eff_raw < (1u128 << 54) {
+            let l_u = l_eff_raw as u64;
+            let abs_diff_u = yes_reserve_amount.abs_diff(no_reserve_amount);
+            let neg = no_reserve_amount < yes_reserve_amount;
+            if (abs_diff_u as u128) > (l_u as u128) * 8 {
+                if neg { -MAX_ABS_GAUSSIAN_INPUT } else { MAX_ABS_GAUSSIAN_INPUT }
+            } else if abs_diff_u < (1u64 << 33) {
+                // Native 64-bit hardware div: (abs_diff << 30) / l_u -> Q30 -> 1e12 via shift
+                let z_q30 = ((abs_diff_u << 30) / l_u) as u128;
+                let z_fp = ((z_q30 * PM_AMM_SCALE) >> 30) as i128;
+                if neg { -z_fp } else { z_fp }
             } else {
-                -MAX_ABS_GAUSSIAN_INPUT
+                let z_fp = (((abs_diff_u as u128) * PM_AMM_SCALE) / (l_u as u128)) as i128;
+                if neg { -z_fp } else { z_fp }
             }
         } else {
-            fp_div_signed(diff, l_eff as i128)?
+            let x_scaled = (yes_reserve_amount as u128)
+                .checked_mul(PM_AMM_SCALE)
+                .ok_or(PolicyGuardianError::MathOverflow)?;
+            let y_scaled = (no_reserve_amount as u128)
+                .checked_mul(PM_AMM_SCALE)
+                .ok_or(PolicyGuardianError::MathOverflow)?;
+            let diff = (y_scaled as i128)
+                .checked_sub(x_scaled as i128)
+                .ok_or(PolicyGuardianError::MathOverflow)?;
+            if diff.unsigned_abs() > l_eff.saturating_mul(8) {
+                if diff > 0 { MAX_ABS_GAUSSIAN_INPUT } else { -MAX_ABS_GAUSSIAN_INPUT }
+            } else {
+                fp_div_signed(diff, l_eff as i128)?
+            }
         };
 
         let (cdf_z, pdf_z) = gaussian_cdf_and_pdf(z)?;
 
-        let prob_bps = ((cdf_z
-            .checked_mul(BPS_DENOMINATOR as u128)
-            .ok_or(PolicyGuardianError::MathOverflow)?)
-            / PM_AMM_SCALE)
-            .min(BPS_DENOMINATOR as u128) as u16;
+        // cdf_z <= 1e12 fits in u64: native 64-bit hardware div by 1e8 = (cdf_z * 1e4) / 1e12
+        let prob_bps = ((cdf_z as u64) / 100_000_000u64).min(BPS_DENOMINATOR as u64) as u16;
 
         // Audit Low #2: overflow-safe V(P) = (l_eff / SCALE) * pdf_z / SCALE (raw 6-dec USDG)
-        let l_eff_raw = l_eff / PM_AMM_SCALE;
-        let executable_depth_usdg = l_eff_raw
-            .checked_mul(pdf_z)
-            .ok_or(PolicyGuardianError::MathOverflow)?
-            / PM_AMM_SCALE;
+        let executable_depth_usdg = if l_eff_raw < (1u128 << 50) {
+            // Convert pdf_z -> Q40 via multiply-shift, then (l_eff_raw * pdf_q40) >> 40 (zero u128 div)
+            let pdf_q40 = (pdf_z * 4_722_366_483u128) >> 32;
+            (l_eff_raw * pdf_q40) >> 40
+        } else {
+            l_eff_raw
+                .checked_mul(pdf_z)
+                .ok_or(PolicyGuardianError::MathOverflow)?
+                / PM_AMM_SCALE
+        };
 
         let liq_ratio_bps = if self.is_dynamic && self.initial_liquidity > 0 {
             let l_init_raw = self.initial_liquidity / PM_AMM_SCALE;
-            if l_init_raw > 0 {
+            if l_init_raw > 0 && l_init_raw < (1u128 << 50) && l_eff_raw < (1u128 << 50) {
+                (((l_eff_raw as u64).saturating_mul(BPS_DENOMINATOR as u64)) / (l_init_raw as u64))
+                    .min(BPS_DENOMINATOR as u64) as u16
+            } else if l_init_raw > 0 {
                 ((l_eff_raw.saturating_mul(BPS_DENOMINATOR as u128)) / l_init_raw)
                     .min(BPS_DENOMINATOR as u128) as u16
             } else {
@@ -486,7 +503,9 @@ pub fn gaussian_bivariate_cdf_with_marginals(
         PolicyGuardianError::InvalidCopulaCorrelation
     );
 
-    let indep = fp_mul(p1, p2)?;
+    // Division-free p1 * p2 / 1e12 via Q40 shift (p1, p2 in [0, 1e12])
+    let p1_q40 = (p1 * 4_722_366_483u128) >> 32;
+    let indep = (p1_q40 * p2) >> 40;
     if rho_bps == 0 {
         return Ok(indep);
     }
