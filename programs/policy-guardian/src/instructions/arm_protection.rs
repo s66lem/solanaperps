@@ -1,8 +1,8 @@
 use anchor_lang::prelude::*;
 
-use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, PM_AMM_SCALE, POLICY_SEED};
+use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, POLICY_SEED};
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool, parse_token_account_amount};
+use crate::pm_amm::{evaluate_pool_bytes_fast, gaussian_bivariate_cdf_fast_bps, pk_eq, pk_is_zero};
 use crate::state::{PolicyArmed, ProtectionPolicy, TriggerDirection};
 
 /// Two-phase anti-flash-loan arming instruction (Audit H1).
@@ -44,9 +44,9 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
     require!(policy.active, PolicyGuardianError::PolicyInactive);
     // Permissionless crank mode when `policy.keeper == Pubkey::default()`
     require!(
-        policy.keeper == Pubkey::default()
-            || ctx.accounts.keeper.key() == policy.keeper
-            || ctx.accounts.keeper.key() == policy.owner,
+        pk_is_zero(&policy.keeper)
+            || pk_eq(ctx.accounts.keeper.key, &policy.keeper)
+            || pk_eq(ctx.accounts.keeper.key, &policy.owner),
         PolicyGuardianError::UnauthorizedCaller
     );
     if policy.expiry_ts > 0 {
@@ -57,39 +57,28 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
     }
 
     #[cfg(not(feature = "custom-program-ids"))]
-    require_keys_eq!(
-        *ctx.accounts.pm_amm_pool.owner,
-        PM_AMM_PROGRAM_ID,
+    require!(
+        pk_eq(ctx.accounts.pm_amm_pool.owner, &PM_AMM_PROGRAM_ID),
         PolicyGuardianError::InvalidPmAmmPool
     );
 
-    require_keys_eq!(
-        ctx.accounts.pm_amm_pool.key(),
-        policy.pm_amm_pool,
+    require!(
+        pk_eq(ctx.accounts.pm_amm_pool.key, &policy.pm_amm_pool),
         PolicyGuardianError::InvalidPmAmmPool
     );
 
     let pm_quote = {
         let pool_data = ctx.accounts.pm_amm_pool.try_borrow_data()?;
-        let pool = parse_pm_amm_pool(&pool_data)?;
-
-        require_keys_eq!(
-            ctx.accounts.pm_amm_yes_reserve.key(),
-            pool.yes_reserve,
-            PolicyGuardianError::InvalidPmAmmReserve
-        );
-        require_keys_eq!(
-            ctx.accounts.pm_amm_no_reserve.key(),
-            pool.no_reserve,
-            PolicyGuardianError::InvalidPmAmmReserve
-        );
-
         let yes_data = ctx.accounts.pm_amm_yes_reserve.try_borrow_data()?;
         let no_data = ctx.accounts.pm_amm_no_reserve.try_borrow_data()?;
-        let yes_amount = parse_token_account_amount(&yes_data)?;
-        let no_amount = parse_token_account_amount(&no_data)?;
-
-        pool.evaluate_quote(yes_amount, no_amount, clock.unix_timestamp)?
+        evaluate_pool_bytes_fast(
+            &pool_data,
+            ctx.accounts.pm_amm_yes_reserve.key,
+            ctx.accounts.pm_amm_no_reserve.key,
+            &yes_data,
+            &no_data,
+            clock.unix_timestamp,
+        )?
     };
 
     require!(
@@ -110,7 +99,7 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
     // Optional 2-Pool Gaussian Copula Composite Trigger:
     // Reads [secondary_pool, secondary_yes_reserve, secondary_no_reserve] from remaining_accounts[0..3],
     // enforces independent Gaussian depth gate V_2(P_2), and evaluates joint Phi_2(z1, z2; rho).
-    let effective_prob_bps = if policy.secondary_pm_amm_pool != Pubkey::default() {
+    let effective_prob_bps = if !pk_is_zero(&policy.secondary_pm_amm_pool) {
         require!(
             ctx.remaining_accounts.len() >= 3,
             PolicyGuardianError::MissingSecondaryPoolAccounts
@@ -120,35 +109,25 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
         let sec_no_acc = &ctx.remaining_accounts[2];
 
         #[cfg(not(feature = "custom-program-ids"))]
-        require_keys_eq!(
-            *sec_pool_acc.owner,
-            PM_AMM_PROGRAM_ID,
+        require!(
+            pk_eq(sec_pool_acc.owner, &PM_AMM_PROGRAM_ID),
             PolicyGuardianError::InvalidPmAmmPool
         );
-        require_keys_eq!(
-            sec_pool_acc.key(),
-            policy.secondary_pm_amm_pool,
+        require!(
+            pk_eq(sec_pool_acc.key, &policy.secondary_pm_amm_pool),
             PolicyGuardianError::InvalidPmAmmPool
         );
 
         let sec_quote = {
             let s_data = sec_pool_acc.try_borrow_data()?;
-            let s_pool = parse_pm_amm_pool(&s_data)?;
-            require_keys_eq!(
-                sec_yes_acc.key(),
-                s_pool.yes_reserve,
-                PolicyGuardianError::InvalidPmAmmReserve
-            );
-            require_keys_eq!(
-                sec_no_acc.key(),
-                s_pool.no_reserve,
-                PolicyGuardianError::InvalidPmAmmReserve
-            );
             let sy_data = sec_yes_acc.try_borrow_data()?;
             let sn_data = sec_no_acc.try_borrow_data()?;
-            s_pool.evaluate_quote(
-                parse_token_account_amount(&sy_data)?,
-                parse_token_account_amount(&sn_data)?,
+            evaluate_pool_bytes_fast(
+                &s_data,
+                sec_yes_acc.key,
+                sec_no_acc.key,
+                &sy_data,
+                &sn_data,
                 clock.unix_timestamp,
             )?
         };
@@ -158,18 +137,13 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
             PolicyGuardianError::InsufficientExecutableDepth
         );
 
-        let joint_fp = gaussian_bivariate_cdf_with_marginals(
-            pm_quote.z_score,
-            sec_quote.z_score,
-            pm_quote.cdf_fp,
-            sec_quote.cdf_fp,
+        gaussian_bivariate_cdf_fast_bps(
+            pm_quote.z_q24,
+            sec_quote.z_q24,
+            pm_quote.cdf_q28,
+            sec_quote.cdf_q28,
             policy.copula_corr_bps,
-        )?;
-        ((joint_fp
-            .checked_mul(BPS_DENOMINATOR as u128)
-            .ok_or(PolicyGuardianError::MathOverflow)?)
-            / PM_AMM_SCALE)
-            .min(BPS_DENOMINATOR as u128) as u16
+        )?
     } else {
         pm_quote.prob_bps
     };
