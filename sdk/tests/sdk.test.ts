@@ -5,6 +5,7 @@ import {
   DRIFT_PROGRAM_ID,
   PM_AMM_PROGRAM_ID,
   POLICY_GUARDIAN_PROGRAM_ID,
+  attachRiskSleeve,
   buildArmProtectionIx,
   buildAtomicProtectBundleTx,
   buildAtomicRevokeTx,
@@ -22,6 +23,7 @@ import {
   normalCdf,
   normalInvCdf,
   normalPdf,
+  predictPmAmmSignal,
 } from "../src/index.js";
 
 describe("@taper/sdk — Gaussian pm-AMM & Copula math", () => {
@@ -227,5 +229,36 @@ describe("@taper/sdk — PDAs & Borsh V4 Instruction Builders", () => {
       expect(r.jointProb).toBeGreaterThanOrEqual(Math.max(0, p1 + p2 - 1) - 1e-4);
       expect(r.jointProb).toBeLessThanOrEqual(Math.min(p1, p2) + 1e-4);
     }
+  });
+
+  it("attaches a plug-and-play risk sleeve in 1 call and rejects zero-depth configs", () => {
+    const sleeve = attachRiskSleeve({
+      owner,
+      market: "SOL-PERP",
+      reduceSize: 18,
+      triggerYesPct: 70,
+      minDepthUsd: 150,
+      signal: predictPmAmmSignal(pool, {
+        secondaryPool,
+        corrBps: 4500,
+        secondaryMinDepthUsd: 150,
+      }),
+    });
+    expect(sleeve.venueId).toBe("drift-v2");
+    expect(sleeve.signalId).toBe("predict-pm-amm");
+    expect(sleeve.tx.instructions.length).toBe(2);
+    expect(sleeve.blinkUrl).toContain("market=SOL-PERP");
+    expect(sleeve.blinkUrl).toContain("depth=150");
+
+    expect(() =>
+      attachRiskSleeve({
+        owner,
+        market: "SOL-PERP",
+        reduceSize: 18,
+        triggerYesPct: 70,
+        minDepthUsd: 0,
+        signal: predictPmAmmSignal(pool),
+      })
+    ).toThrow(/minDepthUsd/);
   });
 });

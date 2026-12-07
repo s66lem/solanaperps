@@ -10,7 +10,7 @@
   - **11/11 on-chain attack rejections** verified on Devnet (see [SECURITY.md](SECURITY.md)).
 - **Drift reduce-only IOC fill proof (`+5.0 → +3.0 SOL`):** Verified on a pinned `solana-test-validator` running unmodified production `drift.so` + `pm_amm.so` + `policy_guardian.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing) because Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) halted on `2026-11-08`.
 - **Zero-wallet verification:** Open **Safety Tests** in the terminal (`Shift+5`), or run `pnpm verify` (51/51 live Devnet checks) and `pnpm scan`.
-- **Demo walkthrough:** [taper-demo.mp4](assets/demo/taper-demo.mp4) (1:45, 1080p @ 60fps narrated walkthrough with kinetic captions).
+- **Demo walkthrough:** [taper-demo.mp4](assets/demo/taper-demo.mp4) (1:42, 1080p @ 60fps narrated walkthrough with kinetic captions).
 
 ![Taper Terminal — Event-Aware Drift Perp Risk Sleeve](assets/screenshots/terminal-hero.png)
 
@@ -94,7 +94,7 @@ Simulated on 350 6-hour Coinbase spot candles (`2026-09-10..2026-12-06`) across 
 
 ## SDK, Verification & Local Development
 
-- **TypeScript SDK (`@taper/sdk`):** See [sdk/README.md](sdk/README.md) for runnable `buildAtomicProtectBundleTx` + `discoverSleeves` usage (`pnpm --dir sdk test && pnpm --dir sdk smoke`).
+- **Plug-and-Play TypeScript SDK (`@taper/sdk`):** Composable `attachRiskSleeve` / `predictPmAmmSignal` / `driftPerpVenue` adapters ([sdk/src/plug.ts](sdk/src/plug.ts)) plus low-level `buildAtomicProtectBundleTx` + `discoverSleeves` ([sdk/README.md](sdk/README.md)); verified with `pnpm --dir sdk test` (11/11) and `pnpm --dir sdk smoke`.
 - **Rust Math & Security Property Suite (14/14 tests, 35,500+ states):** `cargo test -p policy-guardian --lib -- --nocapture`
 - **Live Devnet Verification:** `pnpm verify` (51/51 checks) · `pnpm scan` (live permissionless searcher bounty scanner)
 - **Keeper Tests (16/16 Vitest):** `pnpm --dir keeper test`
