@@ -194,7 +194,7 @@ export async function POST(req: NextRequest) {
         })
       );
     } else if (scenario === "copula_pass") {
-      title = "2-pool FOMC × CPI copula arm_protection (<200k CU)";
+      title = "2-pool FOMC × CPI Gaussian copula arm_protection";
       expectedOutcome = "PASS";
       const [fomcRes, cpiRes] = await Promise.all([
         readPoolReserves(conn, DEEP_FOMC_POOL),

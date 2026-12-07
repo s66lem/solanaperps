@@ -4,13 +4,13 @@
 
 **Taper cuts a Drift perpetual position when a PREDICT `pm-AMM` pool clears both your probability threshold and executable depth gate. Funds never leave your Drift subaccount. The delegate PDA can only reduce exposure—never add size or flip direction—and revoke takes one transaction.**
 
-- **Live on Solana Devnet (`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`):**
-  - 2-pool Bivariate Gaussian Copula `arm_protection`: **22,958 CU** (`6.2×` reduction from `142,317 CU`, `11.5%` of Solana's default 200k CU budget).
-  - Full dual-protocol CPI `PolicyGuardian → EwanSpark/pmAMM` (`buy_outcome_tokens` + `swap NO→YES` + `0.005 SOL` permissionless searcher bounty): **177,351 CU** (fits inside Solana's default 200k CU budget; live Devnet execution [`3ZFHTPu3…mvecCA`](https://explorer.solana.com/tx/3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA?cluster=devnet) acquired `+68.86 YES` and paid `+0.005 SOL` to a stranger searcher).
+- **Live on Solana Devnet (`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`, latest upgrade [`36nwJMyk…c44Z`](https://explorer.solana.com/tx/36nwJMykLaWJtLNiPtm9cPY7RTFpvD7DuuSkMFeDVnWvrv1yUsAWsqdFG3cvTXbZsPGgysN3oRJWCPQTpzd2c44Z?cluster=devnet)):**
+  - 2-pool Bivariate Gaussian Copula `arm_protection`: **8,095 CU** (`17.6×` reduction from `142,317 CU`, `4.05%` of Solana's default 200k CU budget).
+  - Full dual-protocol CPI `PolicyGuardian → EwanSpark/pmAMM` (`buy_outcome_tokens` + `swap NO→YES` + `0.005 SOL` permissionless searcher bounty): **162,546 CU** (fits inside Solana's default 200k CU budget with `37.4k CU` headroom; live Devnet execution [`3ZFHTPu3…mvecCA`](https://explorer.solana.com/tx/3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA?cluster=devnet) acquired `+68.86 YES` and paid `+0.005 SOL` to a stranger searcher).
   - **11/11 on-chain attack rejections** verified on Devnet (see [SECURITY.md](SECURITY.md)).
 - **Drift reduce-only IOC fill proof (`+5.0 → +3.0 SOL`):** Verified on a pinned `solana-test-validator` running unmodified production `drift.so` + `pm_amm.so` + `policy_guardian.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing) because Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) halted on `2026-11-08`.
 - **Zero-wallet verification:** Open **Safety Tests** in the terminal (`Shift+5`), or run `pnpm verify` (51/51 live Devnet checks) and `pnpm scan`.
-- **Demo walkthrough:** [taper-demo.mp4](assets/demo/taper-demo.mp4) (2:28, 1080p narrated live session).
+- **Demo walkthrough:** [taper-demo.mp4](assets/demo/taper-demo.mp4) (1:56, 1080p @ 60fps narrated walkthrough).
 
 ![Taper Terminal — Event-Aware Drift Perp Risk Sleeve](assets/screenshots/terminal-hero.png)
 
@@ -34,9 +34,9 @@
 
 ### Measured Live Solana Devnet Compute Unit Footprint
 Measured via live `simulateTransaction` on `EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`:
-- `arm_protection` (2-Pool Bivariate Gaussian Copula $\Phi_2(z_1, z_2; \rho)$ + dual dynamic Leaf-Drop $\sqrt{(T-t)/(T-t_0)}$ + dual depth gates): **22,958 CU**
-- `register_policy` + single-pool `arm_protection` (2 instructions combined): **28,693 CU**
-- `execute_pm_amm_auto_hedge` (2-Pool Copula + Dual CPI `buy_outcome_tokens` + `swap` into `EwanSpark/pmAMM` + SOL bounty transfer): **177,351 CU**
+- `arm_protection` (2-Pool Bivariate Gaussian Copula $\Phi_2(z_1, z_2; \rho)$ + dual dynamic Leaf-Drop $\sqrt{(T-t)/(T-t_0)}$ + dual depth gates): **8,095 CU** (`4.05%` of 200k default)
+- `register_policy` + single-pool `arm_protection` (2 instructions combined): **25,869 CU**
+- `execute_pm_amm_auto_hedge` (2-Pool Copula + Dual CPI `buy_outcome_tokens` + `swap` into `EwanSpark/pmAMM` + SOL bounty transfer): **162,546 CU**
 - `revoke_policy`: **4,123 CU**
 
 <details>
