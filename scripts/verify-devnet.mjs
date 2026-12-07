@@ -26,6 +26,7 @@ const CPI_POOL = "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4";
 const DUAL_FOMC_CPI_PDA = "13BJgdLxdFTnfPN1HPme3FQ6NdzVApQGtmXNrXMtXgBa";
 const SPREAD_V3_PDA = "3WajuRAqb5pY9u8K8ny4Zrw4TJ8ixRng9Wyk5jgMmu9p";
 const EXECUTED_V4_CPI_PDA = "BySxai5SfW9R2wQopShYb7MsZGTuwun4QyUVm4JZxHyT";
+const LIVE_SIM_V4_CPI_PDA = "2jEYSKM5bsZSYHsYoKrLGAS9dJU9g2B9Dbne6UoqpSMM";
 const ANCHOR_IDL_ACCOUNT = "HYtcnP8DkGj57n9tqHhkQwM9hYWspam51BKNDfr3wEAV";
 
 const PASS_TXS = [
@@ -55,6 +56,7 @@ const PASS_TXS = [
   { name: "V4 Stranger Searcher Arms T60 FOMC x CPI Copula", sig: "4MzPZcfgqLGFxM2rUmQoidVYUYVQ4AFzahqsr65j5Z7EyiPVk4KYLu93SLWepHV2ErEx4W15sW23fgPt3M2J4X3n" },
   { name: "V4 LIVE DUAL-PROTOCOL CPI (PolicyGuardian -> EwanSpark/pmAMM: +68.86 YES & +0.005 SOL Bounty Paid)", sig: "3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA" },
   { name: "V4 Owner 1-Click Reclaim +68.86 YES Tokens from Delegate PDA", sig: "epd65JrYzFJMxhniT5xbhtTedi9Ew7ArPACJq7fXyP2HpGe8KvSb4ktRzd4VGQ3VUQmXN9eJ1P2rN4413XpyKen" },
+  { name: "V4 Standing Live-Sim Dual-Protocol CPI Policy T61 (Zero-Wallet BPF Demo)", sig: "64ZvEuHLUxeEVFR99gvWBTLb61BsLwA9dMJyC2hUqJGqqqWUMHX1YiWg1UtU7jR1r66Ear1WDRYpyC5DSpkwVULL" },
 ];
 
 const REJECT_TXS = [
@@ -127,7 +129,7 @@ async function main() {
 
   // 1. Live Accounts Check (single batched RPC call)
   const accts = (await rpc("getMultipleAccounts", [
-    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS, COPULA_V2_PDA, CPI_POOL, DUAL_FOMC_CPI_PDA, ANCHOR_IDL_ACCOUNT, SPREAD_V3_PDA, EXECUTED_V4_CPI_PDA],
+    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS, COPULA_V2_PDA, CPI_POOL, DUAL_FOMC_CPI_PDA, ANCHOR_IDL_ACCOUNT, SPREAD_V3_PDA, EXECUTED_V4_CPI_PDA, LIVE_SIM_V4_CPI_PDA],
     { encoding: "base64" },
   ])).value;
 
@@ -226,6 +228,13 @@ async function main() {
     "Live Executed V4 Dual-Protocol CPI PDA (T60: Consumed + 0.005 SOL Bounty Paid Out)",
     Boolean(execV4Buf && accts[12].owner === PROGRAM_ID && !execV4Active && execV4Done && execV4At > 0 && execV4Lamports < 4_000_000),
     `${EXECUTED_V4_CPI_PDA} (active=${execV4Active}, executed=${execV4Done}, executed_at=${execV4At}, pda_lamports=${execV4Lamports} < 0.004 SOL)`
+  );
+
+  const simV4Buf = accts[13]?.data?.[0] ? Buffer.from(accts[13].data[0], "base64") : null;
+  check(
+    "Live Standing V4 Zero-Wallet CPI Simulation PDA (T61: 0.005 SOL Bounty Escrowed)",
+    Boolean(simV4Buf && accts[13].owner === PROGRAM_ID && simV4Buf.length === 287 && simV4Buf[214] === 1 && simV4Buf[215] === 0 && accts[13].lamports >= 5_000_000),
+    `${LIVE_SIM_V4_CPI_PDA} (active=true, executed=false, ${((accts[13]?.lamports || 0) / 1e9).toFixed(4)} SOL escrowed)`
   );
 
   console.log("\n--- Confirmed Positive Devnet Lifecycle Transactions ---");

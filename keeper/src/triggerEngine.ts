@@ -346,3 +346,81 @@ export class ProtectionKeeperEngine {
     }
   }
 }
+
+export interface V4AutoHedgeCrankEvaluation {
+  profitable: boolean;
+  reason: "PROFITABLE" | "UNPROFITABLE_BOUNTY" | "ZERO_COLLATERAL" | "INVALID_SLIPPAGE";
+  netProfitLamports: bigint;
+  netProfitSol: number;
+  expectedPostFeeMintedRaw: bigint;
+  minTotalYesOutRaw: bigint;
+}
+
+/**
+ * Evaluates permissionless V4 `execute_pm_amm_auto_hedge` searcher profitability & slippage bounds:
+ * - Rejects unprofitable cranks where base tx fee + priority fee exceed escrowed SOL bounty
+ * - Accounts for `EwanSpark/pmAMM` LP fee (e.g. 100 bps = 1%) when sizing `minTotalYesOut`
+ */
+export function evaluateV4AutoHedgeCrank(params: {
+  crankBountyLamports: bigint;
+  baseTxFeeLamports?: bigint;
+  priorityFeeLamports?: bigint;
+  collateralAmountRaw: bigint;
+  poolFeeBps?: number;
+  expectedSwapYesOutRaw: bigint;
+  maxSlippageBps?: number;
+}): V4AutoHedgeCrankEvaluation {
+  const baseFee = params.baseTxFeeLamports ?? 5_000n;
+  const prioFee = params.priorityFeeLamports ?? 0n;
+  const totalFee = baseFee + prioFee;
+  const netProfitLamports = params.crankBountyLamports - totalFee;
+  const netProfitSol = Number(netProfitLamports) / 1e9;
+
+  if (params.collateralAmountRaw <= 0n) {
+    return {
+      profitable: false,
+      reason: "ZERO_COLLATERAL",
+      netProfitLamports,
+      netProfitSol,
+      expectedPostFeeMintedRaw: 0n,
+      minTotalYesOutRaw: 0n,
+    };
+  }
+
+  const maxSlip = params.maxSlippageBps ?? 200;
+  if (maxSlip < 0 || maxSlip > 5_000) {
+    return {
+      profitable: false,
+      reason: "INVALID_SLIPPAGE",
+      netProfitLamports,
+      netProfitSol,
+      expectedPostFeeMintedRaw: 0n,
+      minTotalYesOutRaw: 0n,
+    };
+  }
+
+  const feeBps = BigInt(params.poolFeeBps ?? 100);
+  const expectedPostFeeMintedRaw = (params.collateralAmountRaw * (10_000n - feeBps)) / 10_000n;
+  const expectedTotalYes = expectedPostFeeMintedRaw + params.expectedSwapYesOutRaw;
+  const minTotalYesOutRaw = (expectedTotalYes * BigInt(10_000 - maxSlip)) / 10_000n;
+
+  if (netProfitLamports <= 0n) {
+    return {
+      profitable: false,
+      reason: "UNPROFITABLE_BOUNTY",
+      netProfitLamports,
+      netProfitSol,
+      expectedPostFeeMintedRaw,
+      minTotalYesOutRaw,
+    };
+  }
+
+  return {
+    profitable: true,
+    reason: "PROFITABLE",
+    netProfitLamports,
+    netProfitSol,
+    expectedPostFeeMintedRaw,
+    minTotalYesOutRaw,
+  };
+}

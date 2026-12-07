@@ -12,6 +12,7 @@ import {
 import {
   evaluateFundingCliffGuard,
   evaluateTrigger,
+  evaluateV4AutoHedgeCrank,
   LiveMarketSnapshot,
   ProtectionKeeperEngine,
   WatchedPolicyConfig,
@@ -437,5 +438,56 @@ describe("ProtectionKeeperEngine safety invariants", () => {
     expect(res.delivered).toBe(true);
     expect(sentBodies[0]).toContain("2-Leg Ratio-Locked Spread Cut");
     expect(sentBodies[0]).toContain("explorer.solana.com/tx/3Z2XNzvdJaEY");
+  });
+
+  it("V4 auto-hedge crank gate approves profitable 0.005 SOL bounty and sizes post-LP-fee minTotalYesOut", () => {
+    const ev = evaluateV4AutoHedgeCrank({
+      crankBountyLamports: 5_000_000n,
+      baseTxFeeLamports: 5_000n,
+      priorityFeeLamports: 10_000n,
+      collateralAmountRaw: 20_000_000n,
+      poolFeeBps: 100, // 1% EwanSpark/pmAMM LP fee
+      expectedSwapYesOutRaw: 49_000_000n,
+      maxSlippageBps: 200,
+    });
+    expect(ev.profitable).toBe(true);
+    expect(ev.reason).toBe("PROFITABLE");
+    expect(ev.netProfitLamports).toBe(4_985_000n);
+    expect(ev.expectedPostFeeMintedRaw).toBe(19_800_000n);
+    expect(ev.minTotalYesOutRaw).toBe((68_800_000n * 9800n) / 10000n);
+  });
+
+  it("V4 auto-hedge crank gate rejects unprofitable cranks when priority fees exceed escrowed bounty", () => {
+    const ev = evaluateV4AutoHedgeCrank({
+      crankBountyLamports: 5_000_000n,
+      baseTxFeeLamports: 5_000n,
+      priorityFeeLamports: 6_000_000n,
+      collateralAmountRaw: 20_000_000n,
+      expectedSwapYesOutRaw: 49_000_000n,
+    });
+    expect(ev.profitable).toBe(false);
+    expect(ev.reason).toBe("UNPROFITABLE_BOUNTY");
+    expect(ev.netProfitLamports).toBeLessThan(0n);
+  });
+
+  it("V4 auto-hedge crank gate rejects zero collateral spend", () => {
+    const ev = evaluateV4AutoHedgeCrank({
+      crankBountyLamports: 5_000_000n,
+      collateralAmountRaw: 0n,
+      expectedSwapYesOutRaw: 0n,
+    });
+    expect(ev.profitable).toBe(false);
+    expect(ev.reason).toBe("ZERO_COLLATERAL");
+  });
+
+  it("V4 auto-hedge crank gate rejects excessive slippage tolerance > 50%", () => {
+    const ev = evaluateV4AutoHedgeCrank({
+      crankBountyLamports: 5_000_000n,
+      collateralAmountRaw: 20_000_000n,
+      expectedSwapYesOutRaw: 49_000_000n,
+      maxSlippageBps: 6000,
+    });
+    expect(ev.profitable).toBe(false);
+    expect(ev.reason).toBe("INVALID_SLIPPAGE");
   });
 });

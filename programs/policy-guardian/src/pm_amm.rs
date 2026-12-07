@@ -715,4 +715,63 @@ mod tests {
         assert!(pool.evaluate_quote(1_000_000_000, 1_000_000_000, pool.maturity_time).is_err());
         assert!(pool.evaluate_quote(1_000_000_000, 1_000_000_000, pool.maturity_time + 1).is_err());
     }
+
+    #[test]
+    fn test_gaussian_copula_frechet_hoeffding_bounds_5k() {
+        // Property test across 5,000 randomized (z1, z2, rho) tuples verifying:
+        // 1) Fréchet-Hoeffding probability bounds: max(0, p1+p2-1) <= Phi_2 <= min(p1, p2)
+        // 2) Exact commutativity: Phi_2(z1, z2; rho) == Phi_2(z2, z1; rho)
+        // 3) Strict monotonicity in correlation rho: rho_a < rho_b => Phi_2(rho_a) <= Phi_2(rho_b)
+        let mut seed: u64 = 0x5EED_C090_1A42_9981;
+        let mut next_u64 = || -> u64 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed
+        };
+
+        for _ in 0..5_000 {
+            let z1 = ((next_u64() % 6_000_000_000_000) as i128) - 3_000_000_000_000;
+            let z2 = ((next_u64() % 6_000_000_000_000) as i128) - 3_000_000_000_000;
+            let rho_a = ((next_u64() % 18_000) as i16) - 9_000;
+            let rho_b = (rho_a as i32 + ((next_u64() % 500) as i32)).min(9_500) as i16;
+
+            let p1 = gaussian_cdf(z1).unwrap();
+            let p2 = gaussian_cdf(z2).unwrap();
+            let joint_ab = gaussian_bivariate_cdf(z1, z2, rho_a).unwrap();
+            let joint_ba = gaussian_bivariate_cdf(z2, z1, rho_a).unwrap();
+            let joint_hi = gaussian_bivariate_cdf(z1, z2, rho_b).unwrap();
+
+            // 1) Exact symmetry (within 1 unit of 1e12 fixed-point)
+            assert!(
+                (joint_ab as i128 - joint_ba as i128).abs() <= 1,
+                "Symmetry broken: z1={} z2={} rho={} ab={} ba={}",
+                z1,
+                z2,
+                rho_a,
+                joint_ab,
+                joint_ba
+            );
+
+            // 2) Fréchet-Hoeffding lower/upper bounds (allowing 2e-5 quadrature tolerance)
+            let fh_lower = p1.saturating_add(p2).saturating_sub(PM_AMM_SCALE);
+            let fh_upper = p1.min(p2);
+            let tol = 20_000_000u128; // 2e-5
+            assert!(
+                joint_ab + tol >= fh_lower && joint_ab <= fh_upper + tol,
+                "Fréchet-Hoeffding violated: p1={} p2={} joint={}",
+                p1,
+                p2,
+                joint_ab
+            );
+
+            // 3) Monotonicity in correlation rho
+            assert!(
+                joint_hi + tol >= joint_ab,
+                "Correlation monotonicity violated: rho_a={} ({}) > rho_b={} ({})",
+                rho_a,
+                joint_ab,
+                rho_b,
+                joint_hi
+            );
+        }
+    }
 }

@@ -11,6 +11,7 @@ import {
   buildExecutePmAmmAutoHedgeIx,
   buildReclaimDelegateTokensIx,
   buildRegisterPolicyIx,
+  computeNetSearcherProfit,
   computeSpoofAttackCost,
   deriveDelegatePda,
   deriveDriftUserPda,
@@ -199,5 +200,32 @@ describe("@taper/sdk — PDAs & Borsh V4 Instruction Builders", () => {
       Array.from(DISCRIMINATORS.reclaimDelegateTokens)
     );
     expect(reclaimIx.data.readBigUInt64LE(10)).toBe(21_500_000n);
+  });
+
+  it("computes permissionless searcher net crank profitability accurately", () => {
+    const win = computeNetSearcherProfit({ crankBountyLamports: 5_000_000n });
+    expect(win.profitable).toBe(true);
+    expect(win.netLamports).toBe(4_995_000n);
+    expect(win.netSol).toBeCloseTo(0.004995, 6);
+
+    const lose = computeNetSearcherProfit({
+      crankBountyLamports: 5_000_000n,
+      priorityFeeLamports: 6_000_000n,
+    });
+    expect(lose.profitable).toBe(false);
+    expect(lose.netLamports).toBe(-1_005_000n);
+  });
+
+  it("enforces Gaussian Copula Fréchet-Hoeffding bounds across positive and negative rho", () => {
+    for (const [p1, p2, rho] of [
+      [0.85, 0.85, 0.45],
+      [0.85, 0.85, -0.45],
+      [0.3, 0.7, 0.8],
+      [0.9, 0.2, -0.8],
+    ]) {
+      const r = evaluateGaussianCopula(p1, p2, rho);
+      expect(r.jointProb).toBeGreaterThanOrEqual(Math.max(0, p1 + p2 - 1) - 1e-4);
+      expect(r.jointProb).toBeLessThanOrEqual(Math.min(p1, p2) + 1e-4);
+    }
   });
 });

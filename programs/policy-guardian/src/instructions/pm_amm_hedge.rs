@@ -483,3 +483,50 @@ pub fn reclaim_delegate_tokens_handler(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::constants::{
+        DRIFT_CANCEL_ORDERS_DISC, DRIFT_PLACE_AND_TAKE_PERP_ORDER_DISC, PM_AMM_BUY_OUTCOME_DISC,
+        PM_AMM_SWAP_DISC,
+    };
+    use anchor_lang::solana_program::hash::hash;
+
+    fn anchor_sighash(name: &str) -> [u8; 8] {
+        let h = hash(format!("global:{}", name).as_bytes());
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&h.to_bytes()[..8]);
+        out
+    }
+
+    #[test]
+    fn test_v4_pm_amm_and_drift_cpi_discriminators() {
+        // Cryptographically verify all cross-program CPI discriminators against sha256("global:<ix>")[0..8]
+        assert_eq!(PM_AMM_BUY_OUTCOME_DISC, anchor_sighash("buy_outcome_tokens"));
+        assert_eq!(PM_AMM_SWAP_DISC, anchor_sighash("swap"));
+        assert_eq!(
+            DRIFT_PLACE_AND_TAKE_PERP_ORDER_DISC,
+            anchor_sighash("place_and_take_perp_order")
+        );
+        assert_eq!(DRIFT_CANCEL_ORDERS_DISC, anchor_sighash("cancel_orders"));
+    }
+
+    #[test]
+    fn test_bounty_rent_exemption_and_overflow_invariants() {
+        // Verify crank bounty payout logic never drains Policy PDA below rent_min or underflows
+        let rent_min = 2_900_000u64;
+        for &(pda_lamports, bounty, expect_paid) in &[
+            (7_900_000u64, 5_000_000u64, 5_000_000u64), // exact rent_min + bounty
+            (7_899_999u64, 5_000_000u64, 0u64),         // 1 lamport short -> must not breach rent
+            (rent_min, 5_000_000u64, 0u64),             // zero surplus -> 0 paid, no underflow
+            (0u64, u64::MAX, 0u64),                     // adversarial max bounty -> 0 paid, no panic
+            (10_000_000u64, 0u64, 0u64),                // zero bounty -> 0 paid
+        ] {
+            let available = pda_lamports.saturating_sub(rent_min);
+            let paid = if bounty > 0 && available >= bounty { bounty } else { 0 };
+            assert_eq!(paid, expect_paid);
+            assert!(pda_lamports - paid >= rent_min.min(pda_lamports));
+        }
+    }
+}

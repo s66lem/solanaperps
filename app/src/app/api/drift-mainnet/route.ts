@@ -104,9 +104,9 @@ async function discoverLiveMainnetTraders(conn: Connection, oraclePrices: Record
 
   try {
     const sigLists = await Promise.all(
-      markets.map((m) => conn.getSignaturesForAddress(m, { limit: 2 }).catch(() => []))
+      markets.map((m) => conn.getSignaturesForAddress(m, { limit: 4 }).catch(() => []))
     );
-    const sigs = sigLists.flatMap((l) => l.map((s) => s.signature)).slice(0, 4);
+    const sigs = sigLists.flatMap((l) => l.map((s) => s.signature)).slice(0, 8);
     const txs = await Promise.all(
       sigs.map((sig) =>
         conn.getTransaction(sig, { maxSupportedTransactionVersion: 0 }).catch(() => null)
@@ -114,15 +114,15 @@ async function discoverLiveMainnetTraders(conn: Connection, oraclePrices: Record
     );
     for (const tx of txs) {
       if (!tx) continue;
-      for (const k of tx.transaction.message.staticAccountKeys || []) candidates.add(k.toBase58());
       for (const k of tx.meta?.loadedAddresses?.writable || []) candidates.add(k.toBase58());
+      for (const k of tx.transaction.message.staticAccountKeys || []) candidates.add(k.toBase58());
     }
   } catch {
     // Fallback cleanly to default anchor trader if RPC rate-limits discovery
   }
 
   const pks = Array.from(candidates)
-    .slice(0, 60)
+    .slice(0, 95)
     .map((s) => new PublicKey(s));
   const infos = await conn.getMultipleAccountsInfo(pks);
   const seenAuth = new Set<string>();

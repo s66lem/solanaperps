@@ -179,3 +179,20 @@ export function computeSpoofAttackCost(params: {
   // Trapezoidal integral of executable depth across probability shift
   return Math.abs(params.targetProb - params.currentProb) * 0.5 * (v0 + v1) * 4;
 }
+
+/**
+ * Computes net SOL profit for a permissionless searcher cranking a Taper Policy PDA.
+ */
+export function computeNetSearcherProfit(params: {
+  crankBountyLamports: bigint;
+  baseFeeLamports?: bigint;
+  priorityFeeLamports?: bigint;
+}): { profitable: boolean; netLamports: bigint; netSol: number } {
+  const fee = (params.baseFeeLamports ?? 5_000n) + (params.priorityFeeLamports ?? 0n);
+  const netLamports = params.crankBountyLamports - fee;
+  return {
+    profitable: netLamports > 0n,
+    netLamports,
+    netSol: Number(netLamports) / 1e9,
+  };
+}

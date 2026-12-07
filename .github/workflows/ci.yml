@@ -8,7 +8,7 @@ on:
 
 jobs:
   rust-math-tests:
-    name: Rust On-Chain Gaussian, Copula & Spread 30k Tests
+    name: Rust On-Chain Gaussian, Copula, Spread & CPI 35k Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -76,7 +76,7 @@ jobs:
       - run: pnpm build
 
   devnet-live-verify:
-    name: Live Public Solana Devnet Verifier (49/49)
+    name: Live Public Solana Devnet Verifier (51/51)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

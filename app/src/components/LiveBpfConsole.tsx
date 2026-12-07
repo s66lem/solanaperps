@@ -19,7 +19,8 @@ interface SimResponse {
 }
 
 const SCENARIOS: Array<{ id: DevnetSimScenario; label: string; kind: "pass" | "attack" }> = [
-  { id: "copula_pass", label: "2-Pool Copula (141k CU)", kind: "pass" },
+  { id: "v4_cpi_live_hedge_pass", label: "V4 Live pm-AMM CPI (268k CU)", kind: "pass" },
+  { id: "copula_pass", label: "2-Pool Copula (142k CU)", kind: "pass" },
   { id: "single_pass", label: "Deep FOMC Pool (46k CU)", kind: "pass" },
   { id: "thin_spoof_6028", label: "Thin $600 Spoof (6028)", kind: "attack" },
   { id: "copula_thin_leg_6028", label: "Copula Thin Leg (6028)", kind: "attack" },
@@ -71,7 +72,8 @@ export function LiveBpfConsole() {
           <span className="font-mono-num text-[10.5px] text-[#848E9C]">
             CU:{" "}
             <span className="text-[#EAECEF] font-semibold">
-              {result.computeUnitsConsumed.toLocaleString()} / 200,000
+              {result.computeUnitsConsumed.toLocaleString()} /{" "}
+              {result.scenario === "v4_cpi_live_hedge_pass" ? "450,000" : "200,000"}
             </span>{" "}
             · {result.rpcMs}ms Devnet RPC
           </span>
@@ -155,10 +157,10 @@ export function LiveBpfConsole() {
           </span>
           <button
             type="button"
-            onClick={() => runScenario("copula_pass")}
+            onClick={() => runScenario("v4_cpi_live_hedge_pass")}
             className="ml-3 px-2.5 py-1 rounded bg-[#0ECB81]/15 border border-[#0ECB81]/40 text-[#0ECB81] hover:border-[#0ECB81] shrink-0 cursor-pointer"
           >
-            Run 2-Pool Copula Now
+            Run Live V4 CPI Now
           </button>
         </div>
       )}

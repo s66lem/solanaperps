@@ -291,7 +291,7 @@ export function buildExecutePmAmmAutoHedgeIx(
   const keys = [
     { pubkey: params.keeper, isSigner: true, isWritable: true },
     { pubkey: params.policyPda, isSigner: false, isWritable: true },
-    { pubkey: params.delegatePda, isSigner: false, isWritable: false },
+    { pubkey: params.delegatePda, isSigner: false, isWritable: true },
     { pubkey: PM_AMM_PROGRAM_ID, isSigner: false, isWritable: false },
     { pubkey: params.pmAmmMarket, isSigner: false, isWritable: false },
     { pubkey: params.pmAmmPool, isSigner: false, isWritable: true },

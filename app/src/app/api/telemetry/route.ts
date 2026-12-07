@@ -82,17 +82,29 @@ export async function GET() {
   let ethPriceUsd = 1700.64;
   let orbitflareOk = false;
 
-  // Live Solana Mainnet Pyth Pull Oracle V2 accounts (SOL/USD, BTC/USD, ETH/USD) read via OrbitFlare
-  const pythOracles = [
-    "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
-    "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
-    "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC",
+  // Live Solana Mainnet Pyth Pull Oracle V2 + Drift v2 PerpMarket PDAs (single OrbitFlare batch)
+  const mainnetAccounts = [
+    "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE", // Pyth SOL/USD
+    "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo", // Pyth BTC/USD
+    "42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC", // Pyth ETH/USD
+    "8UJgxaiQx5nTrdDgph5FiahMmzduuLTLf5WmsPegYA6W", // Drift SOL-PERP
+    "2UZMvVTBQR9yWxrEdzEQzXWE61bUjqQ5VpJAGqVb3B19", // Drift BTC-PERP
+    "25Eax9W8SA3wpCQFhJEGyHhQ2NDHEshZEDzyMNtthR8D", // Drift ETH-PERP
   ];
+
+  const driftFunding: Record<
+    "SOL" | "BTC" | "ETH",
+    { funding1hPct: number; fundingAprPct: number; basisBps: number; live: boolean }
+  > = {
+    SOL: { funding1hPct: 0.0042, fundingAprPct: 3.7, basisBps: 10, live: false },
+    BTC: { funding1hPct: 0.0031, fundingAprPct: 2.7, basisBps: 7, live: false },
+    ETH: { funding1hPct: 0.0025, fundingAprPct: 2.2, basisBps: 6, live: false },
+  };
 
   try {
     const [slotResp, acctResp] = await Promise.all([
       rpcCall(orbitflareUrl, "getSlot", [{ commitment: "confirmed" }]),
-      rpcCall(orbitflareUrl, "getMultipleAccounts", [pythOracles, { encoding: "base64" }]),
+      rpcCall(orbitflareUrl, "getMultipleAccounts", [mainnetAccounts, { encoding: "base64" }]),
     ]);
     if (typeof slotResp.result === "number") {
       slot = slotResp.result;
@@ -109,9 +121,33 @@ export async function GET() {
       const p = raw * Math.pow(10, expo);
       return Number.isFinite(p) && p > 0 ? Number(p.toFixed(2)) : fallback;
     };
+    const parseDriftFunding = (
+      entry: any,
+      fallback: { funding1hPct: number; fundingAprPct: number; basisBps: number; live: boolean }
+    ) => {
+      if (!entry?.data?.[0]) return fallback;
+      const buf = Buffer.from(entry.data[0], "base64");
+      if (buf.length < 808) return fallback;
+      const oracleTwap = Number(buf.readBigInt64LE(720)) / 1e6;
+      const markTwap = Number(buf.readBigInt64LE(752)) / 1e6;
+      if (!(oracleTwap > 0 && markTwap > 0)) return fallback;
+      const premium = (markTwap - oracleTwap) / oracleTwap;
+      const funding1hPct = (premium / 24) * 100;
+      const fundingAprPct = funding1hPct * 24 * 365;
+      const basisBps = Math.round(premium * 10_000);
+      return {
+        funding1hPct: Number(funding1hPct.toFixed(4)),
+        fundingAprPct: Number(fundingAprPct.toFixed(1)),
+        basisBps,
+        live: true,
+      };
+    };
     solPriceUsd = parsePythPrice(vals[0], solPriceUsd);
     btcPriceUsd = parsePythPrice(vals[1], btcPriceUsd);
     ethPriceUsd = parsePythPrice(vals[2], ethPriceUsd);
+    driftFunding.SOL = parseDriftFunding(vals[3], driftFunding.SOL);
+    driftFunding.BTC = parseDriftFunding(vals[4], driftFunding.BTC);
+    driftFunding.ETH = parseDriftFunding(vals[5], driftFunding.ETH);
   } catch {
     // Graceful fallback if RPC transiently fails
   }
@@ -299,6 +335,7 @@ export async function GET() {
         BTC: btcPriceUsd,
         ETH: ethPriceUsd,
       },
+      driftFunding,
       devnetPool,
       devnetPools,
       polymarketRef: {

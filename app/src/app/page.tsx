@@ -119,6 +119,10 @@ interface TelemetryData {
     title: string;
     live: boolean;
   };
+  driftFunding?: Record<
+    "SOL" | "BTC" | "ETH",
+    { funding1hPct: number; fundingAprPct: number; basisBps: number; live: boolean }
+  >;
 }
 
 const INITIAL_RULES: StandingRule[] = [
@@ -1668,6 +1672,27 @@ export default function TaperTerminalPage() {
               </div>
               <div className="text-[12px] text-[#EAECEF]">62%</div>
             </div>
+
+            {(() => {
+              const key = selectedRule.market === "SOL-PERP" ? "SOL" : selectedRule.market === "BTC-PERP" ? "BTC" : "ETH";
+              const f = telemetry.driftFunding?.[key];
+              if (!f) return null;
+              return (
+                <div className="hidden lg:block" title={`Live Drift v2 Mainnet Mark-Oracle Basis: ${f.basisBps >= 0 ? "+" : ""}${f.basisBps} bps`}>
+                  <div className="text-[10px] text-[#5E6673] font-sans uppercase tracking-[0.04em]">
+                    Drift 1h Fund
+                  </div>
+                  <div className={`text-[12px] ${f.funding1hPct >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]"}`}>
+                    {f.funding1hPct >= 0 ? "+" : ""}
+                    {f.funding1hPct.toFixed(4)}%{" "}
+                    <span className="text-[10.5px] text-[#687282]">
+                      ({f.fundingAprPct >= 0 ? "+" : ""}
+                      {f.fundingAprPct.toFixed(1)}%)
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
 

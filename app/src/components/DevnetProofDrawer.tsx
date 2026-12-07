@@ -25,7 +25,7 @@ const ATTACK_PROOFS = [
 export function DevnetProofDrawer({
   delegatePda,
   policyPda,
-  verifyCountLabel = "pnpm verify · 49/49 PASS",
+  verifyCountLabel = "pnpm verify · 51/51 PASS",
 }: DevnetProofDrawerProps) {
   return (
     <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#1C222E] font-mono-num text-[10.5px] space-y-1.5 text-[#848E9C]">

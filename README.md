@@ -42,7 +42,7 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
 
 ## 30-Second One-Command Judge Verification
 
-Verify all **49 live Solana Devnet checks** (published V4 Anchor IDL, live V4 Dual-Protocol Atomic CPI into `EwanSpark/pmAMM` with `+68.86 YES` acquired and `+0.005 SOL` stranger bounty paid, standing V3 Atomic 2-Leg `SpreadPolicy`, 2 distinct FOMC/CPI Dynamic Gaussian pools, Gaussian quote math, 1-tx 3-step Gaussian Ladder, Autonomous WS-triggered 2-Market FOMC × CPI Copula auto-arm at `141,385 CU` unbudgeted, and **11/11 on-chain attack rejections**) directly from public Solana Devnet RPC (no wallet or API key required):
+Verify all **51 live Solana Devnet checks** (published V4 Anchor IDL, live V4 Dual-Protocol Atomic CPI into `EwanSpark/pmAMM` with `+68.86 YES` acquired and `+0.005 SOL` stranger bounty paid, standing `T61` zero-wallet live CPI simulation PDA, standing V3 Atomic 2-Leg `SpreadPolicy`, 2 distinct FOMC/CPI Dynamic Gaussian pools, Gaussian quote math, 1-tx 3-step Gaussian Ladder, Autonomous WS-triggered 2-Market FOMC × CPI Copula auto-arm at `141,385 CU` unbudgeted, and **11/11 on-chain attack rejections** documented in [SECURITY.md](SECURITY.md)) directly from public Solana Devnet RPC (no wallet or API key required):
 ```bash
 pnpm verify
 pnpm scan   # Live Devnet permissionless searcher bounty scanner (decodes V1+V2+V3+V4 PDAs)
@@ -108,15 +108,15 @@ Zero hardcoded numbers — `pnpm backtest` (and the terminal's live `Backtest (8
 | **3-Asset Total (`$30k` start)** | **`-40.4%` avg** | **`$0` (3/3 LIQ)** | **`$433` (23 stops)** | **`$23,093` (77% preserved · 53× vs Stop)** | **`134`** |
 
 ### Zero-Wallet Live Devnet sBPFv3 Validator Console (`/api/devnet-simulate`)
-Any judge can open the **`Live BPF`** tab (hotkey `V`) — with **zero wallet or Devnet SOL** — and execute real Borsh-serialized `policy_guardian` V3 instructions directly against public Solana Devnet via `simulateTransaction`, streaming real Solana validator logs, real Rust `AnchorError` codes (`6028`, `6002`, `6036`), and exact measured Compute Units (`141,385 CU` unbudgeted 2-Pool Copula / `46,509 CU` single-pool).
+Any judge can open the **`Live BPF`** tab (hotkey `V`) — with **zero wallet or Devnet SOL** — and execute **8 real Borsh-serialized `policy_guardian` V4 instructions** directly against public Solana Devnet via `simulateTransaction` (including **live V4 Dual-Protocol CPI `PolicyGuardian → EwanSpark/pmAMM::BuyOutcomeTokens + Swap + 0.005 SOL Bounty`** on standing PDA `T61` at `~268k CU`, unbudgeted 2-Pool Copula at `142k CU`, and live Rust `AnchorError` rejections `6028`, `6002`, `6036`, `6007`).
 
-### On-Chain Security & Fixed-Point Math Property Proofs (11/11 Tests · 30,500+ States)
-`cargo test -p policy-guardian --lib -- --nocapture` verifies all integer-only `1e12` math and guardrails:
+### On-Chain Security & Fixed-Point Math Property Proofs (14/14 Tests · 35,500+ States · [SECURITY.md](SECURITY.md))
+`cargo test -p policy-guardian --lib -- --nocapture` verifies all integer-only `1e12` math, cryptographic CPI discriminators, and guardrails:
 - **Univariate $\Phi(z)$ & $V(P) = L_{\text{eff}}\phi(z)$ (10,000 states, $z \in [-6, 6]$):** `max |ΔΦ| = 4.663e-6`, `max |Δφ| = 8.790e-6`, `max_bps_err = 1 bps`, `max_rel_depth_err = 0.0484%`
-- **Bivariate Gaussian Copula $\Phi_2(z_1, z_2; \rho)$ (10,000 states, $(z_1, z_2, \rho) \in [-3, 3]^2 \times [-0.90, +0.90]$):** `max |ΔΦ₂| = 5.923e-6`, `max_bps_err = 1 bps` (8-point Gauss-Legendre quadrature on Plackett's identity)
+- **Bivariate Gaussian Copula $\Phi_2(z_1, z_2; \rho)$ (10,000 accuracy + 5,000 Fréchet–Hoeffding/commutativity/monotonicity states):** `max |ΔΦ₂| = 5.923e-6`, `max_bps_err = 1 bps`
 - **Bit-Length `fp_sqrt` Monotonicity & Precision (5,000 states across $10^{-8}..10^{12}$):** strictly monotonic, `max_rel_err = 2.333e-5`
 - **V3 `SpreadPolicy` Delta-Drift Invariant (5,000 randomized paired leg tuples):** exact symmetry `Δ(A,B) == Δ(B,A)`, overflow-checked `u128 -> u64`, fails closed on `SpreadDeltaBreached (6035)`
-- **Leaf-Drop Decay Monotonicity (500 timestamps) & Adversarial Drift Oracle Slippage Bounds**
+- **Cryptographic Cross-Program Sighash Verification + Rent-Safe Bounty Settlement + Leaf-Drop Decay Monotonicity (500 timestamps)**
 
 ### Composable TypeScript SDK (`sdk/`, `@taper/sdk`)
 Any Drift bot, vault, or autonomous trading agent can bind a non-custodial Gaussian event-aware sleeve in 10 lines:
