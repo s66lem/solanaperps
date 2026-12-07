@@ -17,6 +17,7 @@ const CPI_POOL = new PublicKey("C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4");
 const THIN_SPOOF_POOL = new PublicKey("4R1DcWmcVaXFPuLuMMz73C9FD6PDysccp8LucnDbrSB3");
 const DUAL_COPULA_PDA = new PublicKey("13BJgdLxdFTnfPN1HPme3FQ6NdzVApQGtmXNrXMtXgBa");
 const STANDING_POLICY_PDA = new PublicKey("FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt");
+const EXECUTED_V4_CPI_PDA = new PublicKey("BySxai5SfW9R2wQopShYb7MsZGTuwun4QyUVm4JZxHyT");
 const ARM_PROTECTION_DISC = Uint8Array.from([45, 176, 193, 47, 192, 86, 35, 24]);
 
 export type DevnetSimScenario =
@@ -25,7 +26,8 @@ export type DevnetSimScenario =
   | "thin_spoof_6028"
   | "zero_depth_6002"
   | "spread_legs_6036"
-  | "copula_thin_leg_6028";
+  | "copula_thin_leg_6028"
+  | "v4_cpi_replay_6007";
 
 async function readPoolReserves(conn: Connection, poolPk: PublicKey): Promise<{ yes: PublicKey; no: PublicKey }> {
   const info = await conn.getAccountInfo(poolPk);
@@ -245,6 +247,20 @@ export async function POST(req: NextRequest) {
           maxSlippageBps: 200,
           maxDeltaDriftUsdcRaw: 25_000_000n,
         })
+      );
+    } else if (scenario === "v4_cpi_replay_6007") {
+      title = "Live Devnet Attack Test: Replay Consumed V4 pm-AMM CPI Policy (T60) -> Expect Error 6007";
+      expectedOutcome = "REJECT";
+      const [fomcRes, cpiRes] = await Promise.all([
+        readPoolReserves(conn, DEEP_FOMC_POOL),
+        readPoolReserves(conn, CPI_POOL),
+      ]);
+      tx.add(
+        buildArmIx(DEMO_OWNER, EXECUTED_V4_CPI_PDA, DEEP_FOMC_POOL, fomcRes.yes, fomcRes.no, [
+          { pubkey: CPI_POOL, isSigner: false, isWritable: false },
+          { pubkey: cpiRes.yes, isSigner: false, isWritable: false },
+          { pubkey: cpiRes.no, isSigner: false, isWritable: false },
+        ])
       );
     } else {
       return NextResponse.json({ error: "Unknown simulation scenario" }, { status: 400 });

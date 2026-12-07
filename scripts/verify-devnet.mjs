@@ -25,6 +25,7 @@ const COPULA_V2_PDA = "7B3Qez2pYvwoeczUhb5rQb1RRRntPMGyocxKgUcWajSw";
 const CPI_POOL = "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4";
 const DUAL_FOMC_CPI_PDA = "13BJgdLxdFTnfPN1HPme3FQ6NdzVApQGtmXNrXMtXgBa";
 const SPREAD_V3_PDA = "3WajuRAqb5pY9u8K8ny4Zrw4TJ8ixRng9Wyk5jgMmu9p";
+const EXECUTED_V4_CPI_PDA = "BySxai5SfW9R2wQopShYb7MsZGTuwun4QyUVm4JZxHyT";
 const ANCHOR_IDL_ACCOUNT = "HYtcnP8DkGj57n9tqHhkQwM9hYWspam51BKNDfr3wEAV";
 
 const PASS_TXS = [
@@ -32,6 +33,7 @@ const PASS_TXS = [
   { name: "Program Upgrade V1.1 (Stale-Arm MAX_ARM_WINDOW_SLOTS Fix)", sig: "5ox1xTeqmVLayxqhd4BLgncAfoGRk5iPBFkL3pbGfGukYxMfBKAVQ4BC45bwu8Bqx59Sap3sAdXWuib4MyUZSs6S" },
   { name: "Program Upgrade V2 (Gaussian Copula + Permissionless Bounty + Lockout)", sig: "2hoFGXNi7A9SXREQr3bo9CAj8d74ZmDbAamceR349Jt5kPWmLdG6JrpENqNeWyY4tTPoeyY2AgxWSiJ6nhk2VqeM" },
   { name: "Program Upgrade V3 (sBPFv3 + Atomic 2-Leg Spread Exit + Fast fp_sqrt)", sig: "622SKBhTUUPoJ2kWSrXDDwJ5eRdx2AeaKKj3mc9Tr1wzEHcbt8aRUfAuNAUBzZoRwx1YDWvQU7b2CVjihxtN3KFJ" },
+  { name: "Program Upgrade V4 (Dual-Protocol Atomic pm-AMM CPI + Reclaim)", sig: "4ZFFM3QXBLsfuWmLDZX51t6VCNgvFrUqinNBWwF43hkXYaABt8aLwFWgEvqNBtyJ7dBJcQB5B9PQNudG6h8r1s5k" },
   { name: "pm-AMM Create FOMC Market (#264)", sig: "5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9" },
   { name: "pm-AMM Init Dynamic Gaussian FOMC Pool", sig: "3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8" },
   { name: "pm-AMM Create 2nd Distinct CPI Market (Copula Leg 2)", sig: "4vxKkLVfvomx41qjdDY3ZDEpVW7YAw7B9NMCFwYbt387pLaFA3MQivyUogytaBek4XESPvoHvw6j6TB9UVbSXBWK" },
@@ -49,6 +51,10 @@ const PASS_TXS = [
   { name: "V3 Register Atomic 2-Leg SpreadPolicy (SOL/ETH, <=$25 delta drift)", sig: "47FvTM83Yiz3tUudHkvcLCaYrBCvHEix2HAA1czD4YZJgyWziAe9Pma3irmNX31B91P67jJi4JSpFkqoAEwy9XVw" },
   { name: "V3 1-Click Rent-Reclaiming Revoke SpreadPolicy (SOL/BTC)", sig: "3SbK9hmpsy4HqPS2gRJtvQZ5Ak8gM7zXCeUoJLUsJzPoZ939ncuS4Tt3GSmmCPP964T386vR8afJrmEbxuH8Nw1t" },
   { name: "V3 2-Pool Copula arm_protection Unbudgeted (141,385 CU < 200k)", sig: "2ya7yVN4ozk7GtZTGaHexn9CMP8Ph8cPKB2TyShcHbUrJRqNhAdFoGsSjBipxDPF1xhDR2TxNaQo3xEucpVV2qCf" },
+  { name: "V4 Register Permissionless Copula T60 w/ 0.005 SOL Escrowed Bounty", sig: "ssSvryszfbRThhLDT2fX4D3sjymNqLrXpLjxFiQr152Sras4DrRKTPXoS6tFXtZo41bFJ8WtTxM7myuEDqqhevF" },
+  { name: "V4 Stranger Searcher Arms T60 FOMC x CPI Copula", sig: "4MzPZcfgqLGFxM2rUmQoidVYUYVQ4AFzahqsr65j5Z7EyiPVk4KYLu93SLWepHV2ErEx4W15sW23fgPt3M2J4X3n" },
+  { name: "V4 LIVE DUAL-PROTOCOL CPI (PolicyGuardian -> EwanSpark/pmAMM: +68.86 YES & +0.005 SOL Bounty Paid)", sig: "3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA" },
+  { name: "V4 Owner 1-Click Reclaim +68.86 YES Tokens from Delegate PDA", sig: "epd65JrYzFJMxhniT5xbhtTedi9Ew7ArPACJq7fXyP2HpGe8KvSb4ktRzd4VGQ3VUQmXN9eJ1P2rN4413XpyKen" },
 ];
 
 const REJECT_TXS = [
@@ -62,6 +68,7 @@ const REJECT_TXS = [
   { name: "Attack 8: 2-Pool Copula Thin-Leg Poisoning Blocked", sig: "HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg", expect: "InsufficientExecutableDepth" },
   { name: "Attack 9: Dual FOMC x CPI Copula Below Threshold (CPI=50%)", sig: "V6Uxj4GT9G8Hn5y1ruQW4mZXFTCxXYbxFDULUndq3fbQPWxY1WXDZByx5FBZs1DdyzbDG9cgHWBYJ2D9pSQz3cK", expect: "TriggerThresholdNotMet" },
   { name: "Attack 10: V3 SpreadPolicy Identical Legs Blocked", sig: "3oDp8tAEkriaMSqwv8wpsFspsWeJxcXUVBHByVieL45ar1CzbS62K36SWf4kS8zPhStFq8VwR97qBpjQWbFxLoia", expect: "InvalidSpreadLegs" },
+  { name: "Attack 11: V4 Post-CPI Replay Rejected (Single-Fire Consumed)", sig: "5yutmkG5k3duzi56KTGhRexwQmiWdv2a1vyekM3YGzSBXZEow77DgmCMDJxBJWLyRWQNXv5CKFUt8ayB2m7T9T21", expect: "PolicyAlreadyExecuted" },
 ];
 
 const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -120,7 +127,7 @@ async function main() {
 
   // 1. Live Accounts Check (single batched RPC call)
   const accts = (await rpc("getMultipleAccounts", [
-    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS, COPULA_V2_PDA, CPI_POOL, DUAL_FOMC_CPI_PDA, ANCHOR_IDL_ACCOUNT, SPREAD_V3_PDA],
+    [PROGRAM_ID, FOMC_POOL, DRIFT_USER, POLICY_PDA, ...LADDER_PDAS, COPULA_V2_PDA, CPI_POOL, DUAL_FOMC_CPI_PDA, ANCHOR_IDL_ACCOUNT, SPREAD_V3_PDA, EXECUTED_V4_CPI_PDA],
     { encoding: "base64" },
   ])).value;
 
@@ -208,6 +215,17 @@ async function main() {
     "Live Standing V3 Atomic 2-Leg SpreadPolicy PDA (SOL/ETH <=$25 delta)",
     Boolean(spreadBuf && accts[11].owner === PROGRAM_ID && spreadBuf.length === 215),
     `${SPREAD_V3_PDA} (${spreadBuf ? spreadBuf.length : 0} bytes)`
+  );
+
+  const execV4Buf = accts[12]?.data?.[0] ? Buffer.from(accts[12].data[0], "base64") : null;
+  const execV4Active = execV4Buf ? execV4Buf[214] === 1 : true;
+  const execV4Done = execV4Buf ? execV4Buf[215] === 1 : false;
+  const execV4At = execV4Buf ? Number(execV4Buf.readBigInt64LE(216)) : 0;
+  const execV4Lamports = accts[12]?.lamports || 0;
+  check(
+    "Live Executed V4 Dual-Protocol CPI PDA (T60: Consumed + 0.005 SOL Bounty Paid Out)",
+    Boolean(execV4Buf && accts[12].owner === PROGRAM_ID && !execV4Active && execV4Done && execV4At > 0 && execV4Lamports < 4_000_000),
+    `${EXECUTED_V4_CPI_PDA} (active=${execV4Active}, executed=${execV4Done}, executed_at=${execV4At}, pda_lamports=${execV4Lamports} < 0.004 SOL)`
   );
 
   console.log("\n--- Confirmed Positive Devnet Lifecycle Transactions ---");

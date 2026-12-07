@@ -55,6 +55,30 @@ export function DeskCommandBar({
   displayProb,
   polymarketRef,
 }: DeskCommandBarProps) {
+  const [liveTraders, setLiveTraders] = React.useState<
+    Array<{
+      authority: string;
+      accountName: string;
+      activePositions: number;
+      topSymbol: string;
+      totalNotionalUsd: number;
+    }>
+  >([]);
+
+  React.useEffect(() => {
+    if (!open || liveTraders.length > 0) return;
+    let active = true;
+    fetch("/api/drift-mainnet?discover=1")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && Array.isArray(d?.traders)) setLiveTraders(d.traders.slice(0, 4));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open, liveTraders.length]);
+
   if (!open) return null;
 
   const basisBps = polymarketRef ? Math.round((displayProb - polymarketRef.probYes) * 10000) : 0;
@@ -108,6 +132,31 @@ export function DeskCommandBar({
               </button>
             ))}
           </div>
+
+          {liveTraders.length > 0 && (
+            <div className="p-2 rounded-[5px] bg-[#0B0D11] border border-[#1B2330] space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] text-[#687282]">
+                <span className="text-[#0ECB81]">Live Mainnet Drift Traders (OrbitFlare Radar)</span>
+                <span>Click to import</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {liveTraders.map((t) => (
+                  <button
+                    key={t.authority}
+                    type="button"
+                    onClick={() => {
+                      const c = `mainnet ${t.authority}`;
+                      onCmdInputChange(c);
+                      onRunCommand(c);
+                    }}
+                    className="px-2 py-1 rounded bg-[#141821] border border-[#232B3A] hover:border-[#0ECB81] text-[10.5px] text-[#EAECEF] cursor-pointer"
+                  >
+                    {t.authority.slice(0, 6)}… · {t.topSymbol} · ${Math.round(t.totalNotionalUsd).toLocaleString()} ({t.activePositions})
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {inspectedWallet && (
             <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#232936] space-y-1.5">

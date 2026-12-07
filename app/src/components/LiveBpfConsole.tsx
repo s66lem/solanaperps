@@ -25,6 +25,7 @@ const SCENARIOS: Array<{ id: DevnetSimScenario; label: string; kind: "pass" | "a
   { id: "copula_thin_leg_6028", label: "Copula Thin Leg (6028)", kind: "attack" },
   { id: "zero_depth_6002", label: "Zero-Depth Gate (6002)", kind: "attack" },
   { id: "spread_legs_6036", label: "V3 Spread Legs (6036)", kind: "attack" },
+  { id: "v4_cpi_replay_6007", label: "V4 CPI Replay (6007)", kind: "attack" },
 ];
 
 export function LiveBpfConsole() {

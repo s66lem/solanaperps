@@ -186,3 +186,16 @@ pub struct SpreadExecuted {
     pub observed_prob_bps: u16,
     pub executed_at: i64,
 }
+
+#[event]
+pub struct PmAmmHedgeExecuted {
+    pub policy: Pubkey,
+    pub owner: Pubkey,
+    pub keeper: Pubkey,
+    pub pm_amm_pool: Pubkey,
+    pub collateral_spent: u64,
+    pub acquired_yes_tokens: u64,
+    pub observed_prob_bps: u16,
+    pub bounty_paid_lamports: u64,
+    pub executed_at: i64,
+}

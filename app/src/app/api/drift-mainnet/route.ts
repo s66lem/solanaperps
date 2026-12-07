@@ -71,6 +71,117 @@ export interface LiveMainnetDriftPortfolio {
 }
 
 const cache = new Map<string, { at: number; data: LiveMainnetDriftPortfolio }>();
+let discoverCache: {
+  at: number;
+  traders: Array<{
+    authority: string;
+    userPda: string;
+    accountName: string;
+    activePositions: number;
+    topSymbol: string;
+    totalNotionalUsd: number;
+  }>;
+} | null = null;
+
+async function discoverLiveMainnetTraders(conn: Connection, oraclePrices: Record<number, number>) {
+  if (discoverCache && Date.now() - discoverCache.at < 60_000) {
+    return discoverCache.traders;
+  }
+  const markets = [0, 1, 2].map(
+    (m) =>
+      PublicKey.findProgramAddressSync(
+        [Buffer.from("perp_market"), Buffer.from([m, 0])],
+        DRIFT_PROGRAM_ID
+      )[0]
+  );
+
+  const candidates = new Set<string>();
+  const [defaultUserPda] = PublicKey.findProgramAddressSync(
+    [Buffer.from("user"), new PublicKey(DEFAULT_LIVE_MAINNET_TRADER).toBuffer(), Buffer.from([0, 0])],
+    DRIFT_PROGRAM_ID
+  );
+  candidates.add(defaultUserPda.toBase58());
+
+  try {
+    const sigLists = await Promise.all(
+      markets.map((m) => conn.getSignaturesForAddress(m, { limit: 2 }).catch(() => []))
+    );
+    const sigs = sigLists.flatMap((l) => l.map((s) => s.signature)).slice(0, 4);
+    const txs = await Promise.all(
+      sigs.map((sig) =>
+        conn.getTransaction(sig, { maxSupportedTransactionVersion: 0 }).catch(() => null)
+      )
+    );
+    for (const tx of txs) {
+      if (!tx) continue;
+      for (const k of tx.transaction.message.staticAccountKeys || []) candidates.add(k.toBase58());
+      for (const k of tx.meta?.loadedAddresses?.writable || []) candidates.add(k.toBase58());
+    }
+  } catch {
+    // Fallback cleanly to default anchor trader if RPC rate-limits discovery
+  }
+
+  const pks = Array.from(candidates)
+    .slice(0, 60)
+    .map((s) => new PublicKey(s));
+  const infos = await conn.getMultipleAccountsInfo(pks);
+  const seenAuth = new Set<string>();
+  const traders: Array<{
+    authority: string;
+    userPda: string;
+    accountName: string;
+    activePositions: number;
+    topSymbol: string;
+    totalNotionalUsd: number;
+  }> = [];
+
+  for (let i = 0; i < infos.length; i++) {
+    const a = infos[i];
+    if (!a || !a.owner.equals(DRIFT_PROGRAM_ID) || a.data.length < 4376 || !a.data.subarray(0, 8).equals(USER_DISC)) {
+      continue;
+    }
+    const d = a.data;
+    const authority = new PublicKey(d.subarray(8, 40)).toBase58();
+    if (seenAuth.has(authority)) continue;
+
+    let activePositions = 0;
+    let totalNotionalUsd = 0;
+    let topNotional = -1;
+    let topSymbol = "SOL-PERP";
+    for (let j = 0; j < 8; j++) {
+      const off = 424 + j * 96;
+      const base = Number(d.readBigInt64LE(off + 8)) / 1e9;
+      if (Math.abs(base) < 1e-6) continue;
+      const entryUsdAbs = Math.abs(Number(d.readBigInt64LE(off + 24)) / 1e6);
+      const mkt = d.readUInt16LE(off + 92);
+      const px = oraclePrices[mkt] || entryUsdAbs / Math.abs(base);
+      const notional = Math.abs(base) * px;
+      activePositions++;
+      totalNotionalUsd += notional;
+      if (notional > topNotional) {
+        topNotional = notional;
+        topSymbol = MARKET_META[mkt]?.symbol ?? `PERP-#${mkt}`;
+      }
+    }
+    if (activePositions > 0 && totalNotionalUsd >= 10) {
+      seenAuth.add(authority);
+      const accountName = d.subarray(72, 104).toString("utf8").replace(/\0/g, "").trim() || "Main Account";
+      traders.push({
+        authority,
+        userPda: pks[i].toBase58(),
+        accountName,
+        activePositions,
+        topSymbol,
+        totalNotionalUsd: Number(totalNotionalUsd.toFixed(2)),
+      });
+    }
+  }
+
+  traders.sort((a, b) => b.totalNotionalUsd - a.totalNotionalUsd);
+  const top = traders.slice(0, 5);
+  discoverCache = { at: Date.now(), traders: top };
+  return top;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -82,12 +193,37 @@ export async function GET(req: NextRequest) {
     const usingOrbitFlare = Boolean(process.env.ORBITFLARE_RPC_URL || env.ORBITFLARE_RPC_URL);
 
     const { searchParams } = new URL(req.url);
-    const ownerStr = (searchParams.get("owner") || DEFAULT_LIVE_MAINNET_TRADER).trim();
-    const subAccountId = Math.max(0, Math.min(7, Number(searchParams.get("sub") || 0)));
-    const cacheKey = `${ownerStr}:${subAccountId}`;
     const cacheHeaders = {
       "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
     };
+
+    if (searchParams.get("discover") === "1") {
+      const conn = new Connection(rpcUrl, "confirmed");
+      const [solMkt, btcMkt, ethMkt] = await conn.getMultipleAccountsInfo([
+        PublicKey.findProgramAddressSync([Buffer.from("perp_market"), Buffer.from([0, 0])], DRIFT_PROGRAM_ID)[0],
+        PublicKey.findProgramAddressSync([Buffer.from("perp_market"), Buffer.from([1, 0])], DRIFT_PROGRAM_ID)[0],
+        PublicKey.findProgramAddressSync([Buffer.from("perp_market"), Buffer.from([2, 0])], DRIFT_PROGRAM_ID)[0],
+      ]);
+      const oraclePrices: Record<number, number> = {
+        0: solMkt && solMkt.data.length >= 80 ? Number(solMkt.data.readBigInt64LE(72)) / 1e6 : 80,
+        1: btcMkt && btcMkt.data.length >= 80 ? Number(btcMkt.data.readBigInt64LE(72)) / 1e6 : 69000,
+        2: ethMkt && ethMkt.data.length >= 80 ? Number(ethMkt.data.readBigInt64LE(72)) / 1e6 : 2100,
+      };
+      const traders = await discoverLiveMainnetTraders(conn, oraclePrices);
+      return NextResponse.json(
+        {
+          cluster: "mainnet-beta",
+          source: usingOrbitFlare ? "OrbitFlare Mainnet RPC (Drift v2 Live)" : "Solana Mainnet RPC",
+          traders,
+          fetchedAt: Date.now(),
+        },
+        { headers: cacheHeaders }
+      );
+    }
+
+    const ownerStr = (searchParams.get("owner") || DEFAULT_LIVE_MAINNET_TRADER).trim();
+    const subAccountId = Math.max(0, Math.min(7, Number(searchParams.get("sub") || 0)));
+    const cacheKey = `${ownerStr}:${subAccountId}`;
 
     const hit = cache.get(cacheKey);
     if (hit && Date.now() - hit.at < 12_000) {

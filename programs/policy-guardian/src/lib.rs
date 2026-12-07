@@ -70,4 +70,24 @@ pub mod policy_guardian {
     pub fn revoke_spread_policy(ctx: Context<RevokeSpreadPolicy>) -> Result<()> {
         instructions::spread_policy::revoke_handler(ctx)
     }
+
+    /// Additive V4: Permissionless atomic CPI directly into PREDICT Spark `EwanSpark/pmAMM`
+    /// (`buy_outcome_tokens` + `swap` NO->YES) gated by on-chain Gaussian depth + 2-Pool Copula +
+    /// post-CPI `min_total_yes_out` assertion + atomic escrowed SOL crank bounty payout.
+    pub fn execute_pm_amm_auto_hedge<'info>(
+        ctx: Context<'_, '_, '_, 'info, ExecutePmAmmAutoHedge<'info>>,
+        args: ExecutePmAmmHedgeArgs,
+    ) -> Result<()> {
+        instructions::pm_amm_hedge::execute_hedge_handler(ctx, args)
+    }
+
+    /// Additive V4: Owner-only 1-click withdrawal of any acquired YES outcome tokens or unspent
+    /// collateral from their Delegate PDA token accounts back to owner's wallet.
+    pub fn reclaim_delegate_tokens(
+        ctx: Context<ReclaimDelegateTokens>,
+        sub_account_id: u16,
+        amount: u64,
+    ) -> Result<()> {
+        instructions::pm_amm_hedge::reclaim_delegate_tokens_handler(ctx, sub_account_id, amount)
+    }
 }

@@ -40,6 +40,17 @@ pub const DRIFT_PERP_MARKET_DISC: [u8; 8] = [10, 223, 12, 44, 107, 245, 55, 247]
 /// = sha256("account:Pool")[0..8]
 pub const PM_AMM_POOL_ACCOUNT_DISC: [u8; 8] = [241, 154, 109, 4, 17, 177, 109, 188];
 
+/// Anchor discriminator for PREDICT pm-AMM `buy_outcome_tokens`
+/// = sha256("global:buy_outcome_tokens")[0..8]
+pub const PM_AMM_BUY_OUTCOME_DISC: [u8; 8] = [115, 202, 117, 135, 242, 211, 9, 175];
+
+/// Anchor discriminator for PREDICT pm-AMM `swap`
+/// = sha256("global:swap")[0..8]
+pub const PM_AMM_SWAP_DISC: [u8; 8] = [248, 198, 158, 145, 225, 117, 135, 200];
+
+/// Classic SPL Token Program ID
+pub const SPL_TOKEN_PROGRAM_ID: Pubkey = pubkey!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+
 /// Fixed-point scale used by `EwanSpark/pmAMM` (10^12)
 pub const PM_AMM_SCALE: u128 = 1_000_000_000_000;
 pub const PM_AMM_SCALE_I128: i128 = 1_000_000_000_000;

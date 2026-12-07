@@ -4,24 +4,27 @@
 
 Non-custodial Solana perpetual-futures risk sleeve bridging **Drift Protocol v2**, **PREDICT Spark `pm-AMM`** (`EwanSpark/pmAMM`), and **OrbitFlare WebSockets**. Taper narrows leveraged perp exposure smoothly along live Gaussian prediction-market depth before binary event cascades hit.
 
-![Taper Terminal — 2-Pool Gaussian Copula, Permissionless Bounty, Re-Entry Lockout, Sleeve EV & 8/8 Devnet Attack Matrix](assets/screenshots/terminal-hero.png)
+![Taper Terminal — Drift v2 Live Portfolio, 2-Pool Gaussian Copula, V3 Spread Exit, V4 pm-AMM Auto-Hedge CPI & 87.5d Real Backtest](assets/screenshots/terminal-hero.png)
 
 <details>
-<summary>More views: Desk Command Bar (⌘K) Live 5-PDA Devnet Inspector & PREDICT Gaussian Depth Lab</summary>
+<summary>More views: Zero-Wallet Live Devnet sBPFv3 Validator Console, Real 87.5d OHLCV Backtest & Desk Command Bar (⌘K)</summary>
 
-![Desk Command Bar (⌘K) — Live 5-PDA Devnet Inspector & Polymarket Cross-Venue Basis](assets/screenshots/cmdk-inspector.png)
+![Zero-Wallet Live Solana Devnet sBPFv3 Validator Console — Real simulateTransaction Logs & CU Telemetry](assets/screenshots/live-bpf-console.png)
 
-![PREDICT Gaussian pm-AMM vs Equal-TVL CPMM Depth Lab & Leaf-Drop Time-Decay](assets/screenshots/depth-lab.png)
+![Real 87.5-Day Historical OHLCV Cascade Backtest — SOL/BTC/ETH 5x Drift Perp Survival](assets/screenshots/real-87d-backtest.png)
+
+![Desk Command Bar (⌘K) — Live Devnet PDA Inspector & OrbitFlare Mainnet Drift Trader Radar](assets/screenshots/cmdk-inspector.png)
 
 </details>
 
 ```mermaid
 flowchart LR
-  Trader["Trader Wallet"] -->|"1 Atomic Tx: Delegate + Policy PDA + Optional SOL Bounty"| PG["Policy Guardian V2 (EQZDeUDM...)"]
+  Trader["Trader Wallet"] -->|"1 Atomic Tx: Delegate + Policy PDA + Optional SOL Bounty"| PG["Policy Guardian V4 (EQZDeUDM...)"]
   PM["PREDICT Spark pm-AMM Pools (Primary + Optional 2nd Pool)"] -->|"On-Chain 128-bit Phi(z), V(P), Phi_2(z1,z2;rho)"| PG
   Searcher["Owner / Keeper / Permissionless Searcher"] -->|"Phase 1: arm_protection (+4..+154 slot window)"| PG
-  Searcher -->|"Phase 2: execute_protection (collects SOL bounty)"| PG
-  PG -->|"PDA-Signed CPI: cancel_orders (Lockout) + reduce_only IOC"| Drift["Drift Protocol v2 User Subaccount"]
+  Searcher -->|"Phase 2: execute_protection / execute_pm_amm_auto_hedge (collects SOL bounty)"| PG
+  PG -->|"PDA-Signed CPI: Drift reduce_only IOC + cancel_orders"| Drift["Drift Protocol v2 User Subaccount"]
+  PG -->|"PDA-Signed Dual CPI: buy_outcome_tokens + swap (NO->YES)"| PM
   Drift -->|"Post-CPI Exposure Drop & Min-Fill Assertion"| PG
 ```
 
@@ -39,17 +42,18 @@ Traders attach a PREDICT Gaussian `pm-AMM` event market directly to a Drift perp
 
 ## 30-Second One-Command Judge Verification
 
-Verify all 42 live Solana Devnet accounts (including published V3 Anchor IDL, standing V3 Atomic 2-Leg `SpreadPolicy`, and 2 distinct FOMC/CPI Dynamic Gaussian pools), Gaussian quote math, positive lifecycle transactions, 1-tx 3-step Gaussian Ladder, Autonomous WS-triggered 2-Market FOMC × CPI Copula auto-arm (`271 ms` WS-to-confirm, `141,385 CU` unbudgeted), and 10/10 on-chain attack rejections directly from public Solana Devnet RPC (no wallet or API key required):
+Verify all **49 live Solana Devnet checks** (published V4 Anchor IDL, live V4 Dual-Protocol Atomic CPI into `EwanSpark/pmAMM` with `+68.86 YES` acquired and `+0.005 SOL` stranger bounty paid, standing V3 Atomic 2-Leg `SpreadPolicy`, 2 distinct FOMC/CPI Dynamic Gaussian pools, Gaussian quote math, 1-tx 3-step Gaussian Ladder, Autonomous WS-triggered 2-Market FOMC × CPI Copula auto-arm at `141,385 CU` unbudgeted, and **11/11 on-chain attack rejections**) directly from public Solana Devnet RPC (no wallet or API key required):
 ```bash
 pnpm verify
-pnpm scan   # Live Devnet permissionless searcher bounty scanner (decodes V1+V2+V3 PDAs)
+pnpm scan   # Live Devnet permissionless searcher bounty scanner (decodes V1+V2+V3+V4 PDAs)
 ```
 
 ## Program IDs & Live Solana Devnet Proofs
 
 | Component | Address / Explorer Link |
 |---|---|
-| `policy_guardian` V3 (Anchor · **sBPFv3 Live Devnet**) | [`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`](https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet) ([deploy](https://explorer.solana.com/tx/XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC?cluster=devnet) · [V2 upgrade](https://explorer.solana.com/tx/2hoFGXNi7A9SXREQr3bo9CAj8d74ZmDbAamceR349Jt5kPWmLdG6JrpENqNeWyY4tTPoeyY2AgxWSiJ6nhk2VqeM?cluster=devnet) · [V3 sBPFv3 upgrade](https://explorer.solana.com/tx/622SKBhTUUPoJ2kWSrXDDwJ5eRdx2AeaKKj3mc9Tr1wzEHcbt8aRUfAuNAUBzZoRwx1YDWvQU7b2CVjihxtN3KFJ?cluster=devnet) · [On-Chain IDL](https://explorer.solana.com/address/HYtcnP8DkGj57n9tqHhkQwM9hYWspam51BKNDfr3wEAV?cluster=devnet)) |
+| `policy_guardian` V4 (Anchor · **sBPFv3 Live Devnet**) | [`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`](https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet) ([deploy](https://explorer.solana.com/tx/XpzPnTvuPmjLPj9ZeDHcp6yvA28RaDGxoiqGRnrQBYMDW2Pfu4GUo4k12sqKTgobV6Xg19yRmca2gf1htNjuYYC?cluster=devnet) · [V2](https://explorer.solana.com/tx/2hoFGXNi7A9SXREQr3bo9CAj8d74ZmDbAamceR349Jt5kPWmLdG6JrpENqNeWyY4tTPoeyY2AgxWSiJ6nhk2VqeM?cluster=devnet) · [V3 sBPFv3](https://explorer.solana.com/tx/622SKBhTUUPoJ2kWSrXDDwJ5eRdx2AeaKKj3mc9Tr1wzEHcbt8aRUfAuNAUBzZoRwx1YDWvQU7b2CVjihxtN3KFJ?cluster=devnet) · [**V4 Dual-Protocol CPI**](https://explorer.solana.com/tx/4ZFFM3QXBLsfuWmLDZX51t6VCNgvFrUqinNBWwF43hkXYaABt8aLwFWgEvqNBtyJ7dBJcQB5B9PQNudG6h8r1s5k?cluster=devnet) · [On-Chain IDL](https://explorer.solana.com/address/HYtcnP8DkGj57n9tqHhkQwM9hYWspam51BKNDfr3wEAV?cluster=devnet)) |
+| **V4 Live Dual-Protocol Atomic CPI** (`PolicyGuardian` → `EwanSpark/pmAMM`, **+68.86 YES acquired · +0.004995 SOL stranger bounty paid · 297k CU**) | [Register T60](https://explorer.solana.com/tx/ssSvryszfbRThhLDT2fX4D3sjymNqLrXpLjxFiQr152Sras4DrRKTPXoS6tFXtZo41bFJ8WtTxM7myuEDqqhevF?cluster=devnet) · [Stranger Arm](https://explorer.solana.com/tx/4MzPZcfgqLGFxM2rUmQoidVYUYVQ4AFzahqsr65j5Z7EyiPVk4KYLu93SLWepHV2ErEx4W15sW23fgPt3M2J4X3n?cluster=devnet) · [**LIVE CPI Execute + Bounty Paid**](https://explorer.solana.com/tx/3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA?cluster=devnet) · [Owner 1-Click Reclaim YES](https://explorer.solana.com/tx/epd65JrYzFJMxhniT5xbhtTedi9Ew7ArPACJq7fXyP2HpGe8KvSb4ktRzd4VGQ3VUQmXN9eJ1P2rN4413XpyKen?cluster=devnet) |
 | PREDICT Spark `pm-AMM` | [`EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`](https://explorer.solana.com/address/EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV?cluster=devnet) (Devnet live) |
 | Live Devnet FOMC Dynamic Gaussian Pool (Leg 1) | [`4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut`](https://explorer.solana.com/address/4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut?cluster=devnet) ([create market](https://explorer.solana.com/tx/5MXQTpUDByCLWViGfNkTEVqLxBcexh8MKAyzTYTCipDKgpZZorrxx4xYktLE8jNmrmbx3RhEAa4jj94x58if7Lp9?cluster=devnet) · [init pool](https://explorer.solana.com/tx/3PhUVWvxo1cihy1MuUVrhAbLi9SMwGAnWeDxD1uwL7a8WWats46ZZuWM93TjK63SQp2xaDaPk3iZW7roNtmhYaB8?cluster=devnet)) |
 | Live Devnet CPI Dynamic Gaussian Pool (Leg 2) | [`C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4`](https://explorer.solana.com/address/C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4?cluster=devnet) ([create market](https://explorer.solana.com/tx/4vxKkLVfvomx41qjdDY3ZDEpVW7YAw7B9NMCFwYbt387pLaFA3MQivyUogytaBek4XESPvoHvw6j6TB9UVbSXBWK?cluster=devnet) · [init pool](https://explorer.solana.com/tx/26LmdqH1vRanH29ybZTuG9TaZhch1H1fgpCAomGAM5BxzTGTMzpk5B5cFN5yDT5UHhEmj22uXJBmTn1keENoPWfn?cluster=devnet)) |
@@ -65,9 +69,9 @@ pnpm scan   # Live Devnet permissionless searcher bounty scanner (decodes V1+V2+
 | Live On-Chain Devnet Inspector + Solana Blink | `GET /api/devnet-state` · `GET/POST /api/actions/protect` (`/actions.json`) |
 | Telemetry & Market Feeds | OrbitFlare Mainnet RPC + Pyth Pull Oracle V2 + Solana DEX (Orca Whirlpool) OHLCV + Polymarket Cross-Venue Basis |
 
-### Live Public Devnet On-Chain Attack-Rejection Matrix (10/10 Blocked On-Chain)
+### Live Public Devnet On-Chain Attack-Rejection Matrix (11/11 Blocked On-Chain)
 
-Every guard below was tested by broadcasting a real attack transaction with `skipPreflight: true` on public Solana Devnet (`scripts/proof-devnet-attacks.ts`, `scripts/proof-devnet-phase2.ts`, `scripts/proof-devnet-phase3.ts`, `scripts/proof-devnet-phase4.ts`, `scripts/proof-devnet-phase5.ts`) and verifying the on-chain Anchor rejection log:
+Every guard below was tested by broadcasting a real attack transaction with `skipPreflight: true` on public Solana Devnet (`scripts/proof-devnet-attacks.ts`, `scripts/proof-devnet-phase2.ts`, `scripts/proof-devnet-phase3.ts`, `scripts/proof-devnet-phase4.ts`, `scripts/proof-devnet-phase5.ts`, `scripts/proof-devnet-phase6.ts`) and verifying the on-chain Anchor rejection log:
 
 | Attack Vector | On-Chain Error Code | Live Devnet Proof |
 | --- | --- | --- |
@@ -81,12 +85,14 @@ Every guard below was tested by broadcasting a real attack transaction with `ski
 | **8. 2-Pool Gaussian Copula Thin-Leg Poisoning** — Pairing Deep `$2,500` pool with Thin `$600` 2nd pool | `InsufficientExecutableDepth` (`6028`) | [`HRdoaS95…HcySEg`](https://explorer.solana.com/tx/HRdoaS952gncUMWK6X1UmCxx8Kzr3CjM6ot1Xi1JjhTBJG7PamZcRCVDDx2uAxYHHK2FJtsKpe2z1wredHcySEg?cluster=devnet) |
 | **9. Dual FOMC × CPI Copula Below Threshold** — FOMC >86% YES but CPI at 50% YES (`Φ₂ ≈ 47.7% < 65%`) | `TriggerThresholdNotMet` (`6030`) | [`V6Uxj4GT…SQz3cK`](https://explorer.solana.com/tx/V6Uxj4GT9G8Hn5y1ruQW4mZXFTCxXYbxFDULUndq3fbQPWxY1WXDZByx5FBZs1DdyzbDG9cgHWBYJ2D9pSQz3cK?cluster=devnet) |
 | **10. V3 SpreadPolicy Identical Legs Rejected** — Attempting `register_spread_policy` with `leg_a == leg_b` | `InvalidSpreadLegs` (`6036`) | [`3oDp8tAE…FxLoia`](https://explorer.solana.com/tx/3oDp8tAEkriaMSqwv8wpsFspsWeJxcXUVBHByVieL45ar1CzbS62K36SWf4kS8zPhStFq8VwR97qBpjQWbFxLoia?cluster=devnet) |
+| **11. V4 Post-CPI Replay Rejected** — Attempting to re-execute consumed single-fire T60 policy after live pm-AMM CPI & bounty payout | `PolicyAlreadyExecuted` (`6007`) | [`5yutmkG5…m7T9T21`](https://explorer.solana.com/tx/5yutmkG5k3duzi56KTGhRexwQmiWdv2a1vyekM3YGzSBXZEow77DgmCMDJxBJWLyRWQNXv5CKFUt8ayB2m7T9T21?cluster=devnet) |
 
 ### Measured Solana Devnet Compute Unit (CU) Footprint
 Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`:
 - `register_policy`: **18,666 CU**
 - `arm_protection` (Single-Pool 128-bit Gaussian $\Phi(z)$ + $\phi(z)$ + dynamic $\sqrt{(T-t)/(T-t_0)}$ + depth gate $V(P)$): **46,509 CU** (~23% of default 200k CU budget)
 - `arm_protection` (2-Pool Bivariate Gaussian Copula $\Phi_2(z_1, z_2; \rho)$ via 8-pt Gauss-Legendre + bit-length `fp_sqrt`): **141,385 CU** (fits cleanly inside Solana's default 200k CU limit with ZERO `ComputeBudgetProgram` overhead!)
+- `execute_pm_amm_auto_hedge` (V4 2-Pool Copula + Dual CPI `buy_outcome_tokens` + `swap` into `EwanSpark/pmAMM` + SOL bounty transfer): **297,244 CU**
 - `revoke_policy`: **4,123 CU**
 
 > **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
@@ -112,9 +118,28 @@ Any judge can open the **`Live BPF`** tab (hotkey `V`) — with **zero wallet or
 - **V3 `SpreadPolicy` Delta-Drift Invariant (5,000 randomized paired leg tuples):** exact symmetry `Δ(A,B) == Δ(B,A)`, overflow-checked `u128 -> u64`, fails closed on `SpreadDeltaBreached (6035)`
 - **Leaf-Drop Decay Monotonicity (500 timestamps) & Adversarial Drift Oracle Slippage Bounds**
 
+### Composable TypeScript SDK (`sdk/`, `@taper/sdk`)
+Any Drift bot, vault, or autonomous trading agent can bind a non-custodial Gaussian event-aware sleeve in 10 lines:
+```ts
+import { PublicKey } from "@solana/web3.js";
+import { buildAtomicProtectBundleTx, evaluateGaussianCopula, discoverSleeves } from "@taper/sdk";
+
+const { jointProbBps } = evaluateGaussianCopula(0.86, 0.85, 0.45); // 2-Pool FOMC x CPI Copula
+const tx = buildAtomicProtectBundleTx(ownerPubkey, 0, [{
+  owner: ownerPubkey,
+  pmAmmPool: new PublicKey("4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut"),
+  secondaryPmAmmPool: new PublicKey("C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4"),
+  copulaCorrBps: 4500, secondaryMinDepthRaw: 150_000_000n,
+  perpMarketIndex: 0, trancheId: 1, triggerDirection: "AboveOrEqual", triggerProbBps: 6500,
+  minPoolCollateralRaw: 500_000_000n, minExecutableDepthRaw: 150_000_000n,
+  maxReduceBase: 2_000_000_000n, crankBountyLamports: 5_000_000n, // Permissionless 0.005 SOL bounty
+}]);
+```
+
 ## Repository Layout
 
-- [programs/policy-guardian](programs/policy-guardian): Audit-hardened Anchor program (`register_policy`, `arm_protection`, `execute_protection`, `revoke_policy`) + fixed-point Gaussian $\Phi/\phi$ evaluator and Drift v2 CPI encoder.
+- [programs/policy-guardian](programs/policy-guardian): Audit-hardened V4 Anchor program (`register_policy`, `arm_protection`, `execute_protection`, `revoke_policy`, `register_spread_policy`, `execute_spread_protection`, `revoke_spread_policy`, `execute_pm_amm_auto_hedge`, `reclaim_delegate_tokens`) + 128-bit Gaussian $\Phi/\phi/\Phi_2$ evaluator and Drift v2 + `EwanSpark/pmAMM` CPI encoders.
+- [sdk](sdk): Composable `@taper/sdk` TypeScript package (PDAs, Borsh V1–V4 instruction/bundle builders, Gaussian `pm-AMM` & Copula math, live permissionless sleeve discovery, 8/8 Vitest tests).
 - [programs/mock-venue](programs/mock-venue) & [tests/policy-guardian.ts](tests/policy-guardian.ts): Drift v2 zero-copy ABI test harness covering valid multi-tranche cuts, thin-depth rejection, oracle slippage bypass rejection, two-phase arming delay, dust-fill/flip/zero-fill rejection, replay rejection, and 1-tx revoke.
 - [scripts/e2e-real-drift-production.ts](scripts/e2e-real-drift-production.ts): Zero-mock production-binary integration proof running unmodified `policy_guardian.so` alongside real `drift.so` and real `pm_amm.so` (real `drift::initialize_user`, atomic `drift::update_user_delegate` + `register_policy`, real Gaussian `pm_amm::swap`, production `arm_protection`, and atomic 1-tx revoke zeroing Drift's delegate and closing the Policy PDA).
 - [scripts/e2e-real-pmamm.ts](scripts/e2e-real-pmamm.ts): End-to-end fill proof executing real `EwanSpark/pmAMM` `.so` instructions (`initialize_registry`, `create_market`, `initialize_pool`, `buy_outcome_tokens`, `swap`) alongside `policy_guardian` reduce-only exposure reduction (`+5.0 -> +3.0 SOL`) and replay rejection.
@@ -133,13 +158,13 @@ cp .env.example .env.local
 
 ### 2. Anchor Program & Tests (WSL / Linux)
 ```bash
-# Rust fixed-point Gaussian + Bivariate Copula + Drift layout tests (7/7 passing, 20k states)
+# Rust fixed-point Gaussian + Bivariate Copula + V3 Spread + Drift layout tests (11/11 passing, 30,500+ states)
 cargo test -p policy-guardian --lib -- --nocapture
 
 # Production SBF build (hardcoded Drift v2 + PREDICT pm-AMM program IDs)
-anchor build -p policy_guardian
+cargo-build-sbf --arch v3 --manifest-path programs/policy-guardian/Cargo.toml --sbf-out-dir target/deploy
 
-# Full Anchor integration test suite (8/8 passing: includes permissionless bounty payout + 2-pool Copula fill)
+# Full Anchor integration test suite (9/9 passing: includes permissionless bounty payout, 2-pool Copula, and V3 Spread Exit)
 anchor build -p policy_guardian --no-idl -- --features custom-program-ids
 anchor test --skip-build
 ```
@@ -147,12 +172,10 @@ anchor test --skip-build
 ### 3. Real `EwanSpark/pmAMM` Binary End-to-End Proof
 Dump the live Devnet `pm_amm.so` into `.fixtures/pm_amm.so` and run `scripts/e2e-real-pmamm.ts` against `solana-test-validator` loaded with `--bpf-program EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV .fixtures/pm_amm.so`. Verified passing 9/9 steps (`initialize_pool` at 50.0% YES -> fail-closed `TriggerThresholdNotMet` -> real Gaussian `swap` to 91.11% YES -> `arm_protection` -> delay -> `execute_protection` reducing `+5.0 SOL -> +3.0 SOL` -> replay rejected).
 
-### 4. Keeper Tests & Live Smoke Check
+### 4. Keeper & SDK Tests
 ```bash
-cd keeper
-pnpm install
-pnpm typecheck && pnpm test   # 8/8 Vitest safety invariant tests
-pnpm smoke                    # Live OrbitFlare WS slots + Drift Mainnet + Devnet pm-AMM decode
+cd keeper && pnpm install && pnpm typecheck && pnpm test   # 12/12 Vitest safety invariant tests
+cd ../sdk && pnpm install && pnpm typecheck && pnpm test   # 8/8 Vitest SDK tests
 ```
 
 ### 5. Frontend Terminal
