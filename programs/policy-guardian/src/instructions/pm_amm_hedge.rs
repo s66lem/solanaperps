@@ -4,11 +4,12 @@ use anchor_lang::solana_program::program::invoke_signed;
 
 use crate::constants::{
     BPS_DENOMINATOR, DELEGATE_SEED, MAX_ARM_WINDOW_SLOTS, PM_AMM_BUY_OUTCOME_DISC,
-    PM_AMM_PROGRAM_ID, PM_AMM_SCALE, PM_AMM_SWAP_DISC, POLICY_SEED, SPL_TOKEN_PROGRAM_ID,
+    PM_AMM_PROGRAM_ID, PM_AMM_SWAP_DISC, POLICY_SEED, SPL_TOKEN_PROGRAM_ID,
 };
 use crate::errors::PolicyGuardianError;
 use crate::pm_amm::{
-    gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool, parse_token_account_amount,
+    evaluate_pool_bytes_quote, gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool,
+    parse_token_account_amount,
 };
 use crate::state::{PmAmmHedgeExecuted, ProtectionPolicy, TriggerDirection};
 
@@ -257,14 +258,14 @@ pub fn execute_hedge_handler<'info>(
         );
         let sec_quote = {
             let sd = sec_pool_info.try_borrow_data()?;
-            let sp = parse_pm_amm_pool(&sd)?;
-            require_keys_eq!(sec_yes_info.key(), sp.yes_reserve, PolicyGuardianError::InvalidPmAmmReserve);
-            require_keys_eq!(sec_no_info.key(), sp.no_reserve, PolicyGuardianError::InvalidPmAmmReserve);
             let sy = sec_yes_info.try_borrow_data()?;
             let sn = sec_no_info.try_borrow_data()?;
-            sp.evaluate_quote(
-                parse_token_account_amount(&sy)?,
-                parse_token_account_amount(&sn)?,
+            evaluate_pool_bytes_quote(
+                &sd,
+                sec_yes_info.key,
+                sec_no_info.key,
+                &sy,
+                &sn,
                 clock.unix_timestamp,
             )?
         };
@@ -279,11 +280,7 @@ pub fn execute_hedge_handler<'info>(
             sec_quote.cdf_fp,
             policy.copula_corr_bps,
         )?;
-        effective_prob_bps = ((joint_fp
-            .checked_mul(BPS_DENOMINATOR as u128)
-            .ok_or(PolicyGuardianError::MathOverflow)?)
-            / PM_AMM_SCALE)
-            .min(BPS_DENOMINATOR as u128) as u16;
+        effective_prob_bps = ((joint_fp as u64) / 100_000_000u64).min(BPS_DENOMINATOR as u64) as u16;
     }
 
     let crossed = match policy.trigger_direction {

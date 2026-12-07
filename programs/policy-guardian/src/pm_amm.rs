@@ -109,7 +109,64 @@ pub fn parse_pm_amm_pool(data: &[u8]) -> Result<PmAmmPoolState> {
     })
 }
 
+/// Exact bit-for-bit `x / 1_000_000_000_000` using `1e12 = 4096 * 244_140_625`.
+/// Replaces ~450-CU SBF `__udivti3` software division with 1 shift + 1-CU hardware `u64` div
+/// for all `x < 2^76` (~$75B USDG liquidity).
+#[inline(always)]
+fn div_pm_amm_scale(x: u128) -> u128 {
+    if x < (1u128 << 76) {
+        (((x >> 12) as u64) / 244_140_625u64) as u128
+    } else {
+        x / PM_AMM_SCALE
+    }
+}
+
+/// Zero-copy quote evaluation directly from raw pool + reserve account bytes,
+/// verifying pool discriminator and YES/NO reserve pubkeys in-place without
+/// copying unused Pubkeys (`market`, `collateral_reserve`, `lp_mint`) onto the SBF stack.
+#[inline]
+pub fn evaluate_pool_bytes_quote(
+    pool_data: &[u8],
+    expected_yes_key: &Pubkey,
+    expected_no_key: &Pubkey,
+    yes_data: &[u8],
+    no_data: &[u8],
+    current_time: i64,
+) -> Result<PmAmmQuoteSnapshot> {
+    require!(
+        pool_data.len() >= PM_AMM_POOL_LEN && pool_data[0..8] == PM_AMM_POOL_ACCOUNT_DISC,
+        PolicyGuardianError::InvalidPmAmmPool
+    );
+    require!(
+        &pool_data[40..72] == expected_yes_key.as_ref()
+            && &pool_data[72..104] == expected_no_key.as_ref(),
+        PolicyGuardianError::InvalidPmAmmReserve
+    );
+    let yes_amount = parse_token_account_amount(yes_data)?;
+    let no_amount = parse_token_account_amount(no_data)?;
+
+    let liquidity_param = u128::from_le_bytes(pool_data[168..184].try_into().unwrap());
+    let initial_liquidity = u128::from_le_bytes(pool_data[184..200].try_into().unwrap());
+    let creation_time = i64::from_le_bytes(pool_data[200..208].try_into().unwrap());
+    let maturity_time = i64::from_le_bytes(pool_data[208..216].try_into().unwrap());
+    let is_dynamic = pool_data[216] != 0;
+    let total_collateral = u64::from_le_bytes(pool_data[217..225].try_into().unwrap());
+
+    evaluate_quote_fields(
+        liquidity_param,
+        initial_liquidity,
+        creation_time,
+        maturity_time,
+        is_dynamic,
+        total_collateral,
+        yes_amount,
+        no_amount,
+        current_time,
+    )
+}
+
 /// Read SPL Token / Token-2022 account `amount` field (offset 64..72).
+#[inline(always)]
 pub fn parse_token_account_amount(data: &[u8]) -> Result<u64> {
     require!(
         data.len() >= SPL_TOKEN_ACCOUNT_MIN_LEN,
@@ -118,8 +175,154 @@ pub fn parse_token_account_amount(data: &[u8]) -> Result<u64> {
     Ok(u64::from_le_bytes(
         data[SPL_TOKEN_AMOUNT_OFFSET..SPL_TOKEN_AMOUNT_OFFSET + 8]
             .try_into()
-            .map_err(|_| error!(PolicyGuardianError::InvalidPmAmmReserve))?,
+            .unwrap(),
     ))
+}
+
+#[inline]
+fn effective_liquidity_fields(
+    liquidity_param: u128,
+    initial_liquidity: u128,
+    creation_time: i64,
+    maturity_time: i64,
+    is_dynamic: bool,
+    current_time: i64,
+) -> Result<u128> {
+    if !is_dynamic {
+        return Ok(liquidity_param);
+    }
+    let total_duration = maturity_time.saturating_sub(creation_time);
+    let remaining = maturity_time.saturating_sub(current_time);
+    if remaining <= 0 || total_duration <= 0 {
+        return Ok(0);
+    }
+    if remaining >= total_duration {
+        return Ok(initial_liquidity);
+    }
+    let rem_u = remaining as u64;
+    let dur_u = total_duration as u64;
+    if rem_u < (1u64 << 33) {
+        let ratio_q30 = (rem_u << 30) / dur_u;
+        if ratio_q30 > 0 {
+            let sqrt_q30 = isqrt_u64(ratio_q30 << 30) as u128;
+            return initial_liquidity
+                .checked_mul(sqrt_q30)
+                .map(|v| v >> 30)
+                .ok_or_else(|| error!(PolicyGuardianError::MathOverflow));
+        }
+    }
+    let ratio = (remaining as u128)
+        .checked_mul(PM_AMM_SCALE)
+        .ok_or(PolicyGuardianError::MathOverflow)?
+        / (total_duration as u128);
+    let sqrt_ratio = fp_sqrt(ratio)?;
+    fp_mul(initial_liquidity, sqrt_ratio)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn evaluate_quote_fields(
+    liquidity_param: u128,
+    initial_liquidity: u128,
+    creation_time: i64,
+    maturity_time: i64,
+    is_dynamic: bool,
+    total_collateral: u64,
+    yes_reserve_amount: u64,
+    no_reserve_amount: u64,
+    current_time: i64,
+) -> Result<PmAmmQuoteSnapshot> {
+    // Audit M3: block expired pools for both static and dynamic variants
+    if maturity_time > 0 {
+        require!(
+            current_time < maturity_time,
+            PolicyGuardianError::PmAmmPoolExpired
+        );
+    }
+
+    let l_eff = effective_liquidity_fields(
+        liquidity_param,
+        initial_liquidity,
+        creation_time,
+        maturity_time,
+        is_dynamic,
+        current_time,
+    )?;
+    require!(l_eff > 0, PolicyGuardianError::PmAmmZeroLiquidity);
+
+    // Fast native u64 path for pools >= $1 USDG up to ~$10B USDG (sub-$1 uses full-precision fallback)
+    let l_eff_raw = div_pm_amm_scale(l_eff);
+    let z = if l_eff_raw >= 1_000_000 && l_eff_raw < (1u128 << 54) {
+        let l_u = l_eff_raw as u64;
+        let abs_diff_u = yes_reserve_amount.abs_diff(no_reserve_amount);
+        let neg = no_reserve_amount < yes_reserve_amount;
+        if (abs_diff_u as u128) > (l_u as u128) * 8 {
+            if neg { -MAX_ABS_GAUSSIAN_INPUT } else { MAX_ABS_GAUSSIAN_INPUT }
+        } else if abs_diff_u < (1u64 << 33) {
+            let z_q30 = ((abs_diff_u << 30) / l_u) as u128;
+            let z_fp = ((z_q30 * PM_AMM_SCALE) >> 30) as i128;
+            if neg { -z_fp } else { z_fp }
+        } else {
+            let z_fp = (((abs_diff_u as u128) * PM_AMM_SCALE) / (l_u as u128)) as i128;
+            if neg { -z_fp } else { z_fp }
+        }
+    } else {
+        let x_scaled = (yes_reserve_amount as u128)
+            .checked_mul(PM_AMM_SCALE)
+            .ok_or(PolicyGuardianError::MathOverflow)?;
+        let y_scaled = (no_reserve_amount as u128)
+            .checked_mul(PM_AMM_SCALE)
+            .ok_or(PolicyGuardianError::MathOverflow)?;
+        let diff = (y_scaled as i128)
+            .checked_sub(x_scaled as i128)
+            .ok_or(PolicyGuardianError::MathOverflow)?;
+        if diff.unsigned_abs() > l_eff.saturating_mul(8) {
+            if diff > 0 { MAX_ABS_GAUSSIAN_INPUT } else { -MAX_ABS_GAUSSIAN_INPUT }
+        } else {
+            fp_div_signed(diff, l_eff as i128)?
+        }
+    };
+
+    let (cdf_z, pdf_z) = gaussian_cdf_and_pdf(z)?;
+
+    // cdf_z <= 1e12 fits in u64: native 64-bit hardware div by 1e8 = (cdf_z * 1e4) / 1e12
+    let prob_bps = ((cdf_z as u64) / 100_000_000u64).min(BPS_DENOMINATOR as u64) as u16;
+
+    // Audit Low #2: overflow-safe V(P) = (l_eff / SCALE) * pdf_z / SCALE (raw 6-dec USDG)
+    let executable_depth_usdg = if l_eff_raw < (1u128 << 50) {
+        let pdf_q40 = (pdf_z * 4_722_366_483u128) >> 32;
+        (l_eff_raw * pdf_q40) >> 40
+    } else {
+        l_eff_raw
+            .checked_mul(pdf_z)
+            .ok_or(PolicyGuardianError::MathOverflow)?
+            / PM_AMM_SCALE
+    };
+
+    let liq_ratio_bps = if is_dynamic && initial_liquidity > 0 {
+        let l_init_raw = div_pm_amm_scale(initial_liquidity);
+        if l_init_raw > 0 && l_init_raw < (1u128 << 50) && l_eff_raw < (1u128 << 50) {
+            (((l_eff_raw as u64).saturating_mul(BPS_DENOMINATOR as u64)) / (l_init_raw as u64))
+                .min(BPS_DENOMINATOR as u64) as u16
+        } else if l_init_raw > 0 {
+            ((l_eff_raw.saturating_mul(BPS_DENOMINATOR as u128)) / l_init_raw)
+                .min(BPS_DENOMINATOR as u128) as u16
+        } else {
+            BPS_DENOMINATOR as u16
+        }
+    } else {
+        BPS_DENOMINATOR as u16
+    };
+
+    Ok(PmAmmQuoteSnapshot {
+        prob_bps,
+        total_collateral,
+        executable_depth_usdg: executable_depth_usdg.min(u64::MAX as u128) as u64,
+        effective_liquidity: l_eff,
+        liq_ratio_bps,
+        z_score: z,
+        cdf_fp: cdf_z,
+    })
 }
 
 impl PmAmmPoolState {
@@ -127,37 +330,14 @@ impl PmAmmPoolState {
     /// - Static: `liquidity_param`
     /// - Dynamic: `initial_liquidity * sqrt((T - t) / (T - t0))`
     pub fn effective_liquidity(&self, current_time: i64) -> Result<u128> {
-        if !self.is_dynamic {
-            return Ok(self.liquidity_param);
-        }
-        let total_duration = self.maturity_time.saturating_sub(self.creation_time);
-        let remaining = self.maturity_time.saturating_sub(current_time);
-        if remaining <= 0 || total_duration <= 0 {
-            return Ok(0);
-        }
-        if remaining >= total_duration {
-            return Ok(self.initial_liquidity);
-        }
-        // Native 64-bit Q30 ratio + hardware u64 isqrt: zero 128-bit divisions (fallback if ratio rounds to 0)
-        let rem_u = remaining as u64;
-        let dur_u = total_duration as u64;
-        if rem_u < (1u64 << 33) {
-            let ratio_q30 = (rem_u << 30) / dur_u;
-            if ratio_q30 > 0 {
-                let sqrt_q30 = isqrt_u64(ratio_q30 << 30) as u128;
-                return self
-                    .initial_liquidity
-                    .checked_mul(sqrt_q30)
-                    .map(|v| v >> 30)
-                    .ok_or_else(|| error!(PolicyGuardianError::MathOverflow));
-            }
-        }
-        let ratio = (remaining as u128)
-            .checked_mul(PM_AMM_SCALE)
-            .ok_or(PolicyGuardianError::MathOverflow)?
-            / (total_duration as u128);
-        let sqrt_ratio = fp_sqrt(ratio)?;
-        fp_mul(self.initial_liquidity, sqrt_ratio)
+        effective_liquidity_fields(
+            self.liquidity_param,
+            self.initial_liquidity,
+            self.creation_time,
+            self.maturity_time,
+            self.is_dynamic,
+            current_time,
+        )
     }
 
     /// Evaluate live Gaussian implied probability P = Phi((y - x) / L_eff),
@@ -169,92 +349,17 @@ impl PmAmmPoolState {
         no_reserve_amount: u64,
         current_time: i64,
     ) -> Result<PmAmmQuoteSnapshot> {
-        // Audit M3: block expired pools for both static and dynamic variants
-        if self.maturity_time > 0 {
-            require!(
-                current_time < self.maturity_time,
-                PolicyGuardianError::PmAmmPoolExpired
-            );
-        }
-
-        let l_eff = self.effective_liquidity(current_time)?;
-        require!(l_eff > 0, PolicyGuardianError::PmAmmZeroLiquidity);
-
-        // Fast native u64 path for pools >= $1 USDG up to ~$10B USDG (sub-$1 uses full-precision fallback)
-        let l_eff_raw = l_eff / PM_AMM_SCALE;
-        let z = if l_eff_raw >= 1_000_000 && l_eff_raw < (1u128 << 54) {
-            let l_u = l_eff_raw as u64;
-            let abs_diff_u = yes_reserve_amount.abs_diff(no_reserve_amount);
-            let neg = no_reserve_amount < yes_reserve_amount;
-            if (abs_diff_u as u128) > (l_u as u128) * 8 {
-                if neg { -MAX_ABS_GAUSSIAN_INPUT } else { MAX_ABS_GAUSSIAN_INPUT }
-            } else if abs_diff_u < (1u64 << 33) {
-                // Native 64-bit hardware div: (abs_diff << 30) / l_u -> Q30 -> 1e12 via shift
-                let z_q30 = ((abs_diff_u << 30) / l_u) as u128;
-                let z_fp = ((z_q30 * PM_AMM_SCALE) >> 30) as i128;
-                if neg { -z_fp } else { z_fp }
-            } else {
-                let z_fp = (((abs_diff_u as u128) * PM_AMM_SCALE) / (l_u as u128)) as i128;
-                if neg { -z_fp } else { z_fp }
-            }
-        } else {
-            let x_scaled = (yes_reserve_amount as u128)
-                .checked_mul(PM_AMM_SCALE)
-                .ok_or(PolicyGuardianError::MathOverflow)?;
-            let y_scaled = (no_reserve_amount as u128)
-                .checked_mul(PM_AMM_SCALE)
-                .ok_or(PolicyGuardianError::MathOverflow)?;
-            let diff = (y_scaled as i128)
-                .checked_sub(x_scaled as i128)
-                .ok_or(PolicyGuardianError::MathOverflow)?;
-            if diff.unsigned_abs() > l_eff.saturating_mul(8) {
-                if diff > 0 { MAX_ABS_GAUSSIAN_INPUT } else { -MAX_ABS_GAUSSIAN_INPUT }
-            } else {
-                fp_div_signed(diff, l_eff as i128)?
-            }
-        };
-
-        let (cdf_z, pdf_z) = gaussian_cdf_and_pdf(z)?;
-
-        // cdf_z <= 1e12 fits in u64: native 64-bit hardware div by 1e8 = (cdf_z * 1e4) / 1e12
-        let prob_bps = ((cdf_z as u64) / 100_000_000u64).min(BPS_DENOMINATOR as u64) as u16;
-
-        // Audit Low #2: overflow-safe V(P) = (l_eff / SCALE) * pdf_z / SCALE (raw 6-dec USDG)
-        let executable_depth_usdg = if l_eff_raw < (1u128 << 50) {
-            // Convert pdf_z -> Q40 via multiply-shift, then (l_eff_raw * pdf_q40) >> 40 (zero u128 div)
-            let pdf_q40 = (pdf_z * 4_722_366_483u128) >> 32;
-            (l_eff_raw * pdf_q40) >> 40
-        } else {
-            l_eff_raw
-                .checked_mul(pdf_z)
-                .ok_or(PolicyGuardianError::MathOverflow)?
-                / PM_AMM_SCALE
-        };
-
-        let liq_ratio_bps = if self.is_dynamic && self.initial_liquidity > 0 {
-            let l_init_raw = self.initial_liquidity / PM_AMM_SCALE;
-            if l_init_raw > 0 && l_init_raw < (1u128 << 50) && l_eff_raw < (1u128 << 50) {
-                (((l_eff_raw as u64).saturating_mul(BPS_DENOMINATOR as u64)) / (l_init_raw as u64))
-                    .min(BPS_DENOMINATOR as u64) as u16
-            } else if l_init_raw > 0 {
-                ((l_eff_raw.saturating_mul(BPS_DENOMINATOR as u128)) / l_init_raw)
-                    .min(BPS_DENOMINATOR as u128) as u16
-            } else {
-                BPS_DENOMINATOR as u16
-            }
-        } else {
-            BPS_DENOMINATOR as u16
-        };
-
-        Ok(PmAmmQuoteSnapshot {
-            prob_bps,
-            total_collateral: self.total_collateral,
-            executable_depth_usdg: executable_depth_usdg.min(u64::MAX as u128) as u64,
-            effective_liquidity: l_eff,
-            liq_ratio_bps,
-            z_score: z,
-            cdf_fp: cdf_z,
-        })
+        evaluate_quote_fields(
+            self.liquidity_param,
+            self.initial_liquidity,
+            self.creation_time,
+            self.maturity_time,
+            self.is_dynamic,
+            self.total_collateral,
+            yes_reserve_amount,
+            no_reserve_amount,
+            current_time,
+        )
     }
 }
 

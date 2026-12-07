@@ -1,8 +1,8 @@
 use anchor_lang::prelude::*;
 
-use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, PM_AMM_SCALE, POLICY_SEED};
+use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, POLICY_SEED};
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool, parse_token_account_amount};
+use crate::pm_amm::{evaluate_pool_bytes_quote, gaussian_bivariate_cdf_with_marginals};
 use crate::state::{PolicyArmed, ProtectionPolicy, TriggerDirection};
 
 /// Two-phase anti-flash-loan arming instruction (Audit H1).
@@ -71,25 +71,16 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
 
     let pm_quote = {
         let pool_data = ctx.accounts.pm_amm_pool.try_borrow_data()?;
-        let pool = parse_pm_amm_pool(&pool_data)?;
-
-        require_keys_eq!(
-            ctx.accounts.pm_amm_yes_reserve.key(),
-            pool.yes_reserve,
-            PolicyGuardianError::InvalidPmAmmReserve
-        );
-        require_keys_eq!(
-            ctx.accounts.pm_amm_no_reserve.key(),
-            pool.no_reserve,
-            PolicyGuardianError::InvalidPmAmmReserve
-        );
-
         let yes_data = ctx.accounts.pm_amm_yes_reserve.try_borrow_data()?;
         let no_data = ctx.accounts.pm_amm_no_reserve.try_borrow_data()?;
-        let yes_amount = parse_token_account_amount(&yes_data)?;
-        let no_amount = parse_token_account_amount(&no_data)?;
-
-        pool.evaluate_quote(yes_amount, no_amount, clock.unix_timestamp)?
+        evaluate_pool_bytes_quote(
+            &pool_data,
+            ctx.accounts.pm_amm_yes_reserve.key,
+            ctx.accounts.pm_amm_no_reserve.key,
+            &yes_data,
+            &no_data,
+            clock.unix_timestamp,
+        )?
     };
 
     require!(
@@ -133,22 +124,14 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
 
         let sec_quote = {
             let s_data = sec_pool_acc.try_borrow_data()?;
-            let s_pool = parse_pm_amm_pool(&s_data)?;
-            require_keys_eq!(
-                sec_yes_acc.key(),
-                s_pool.yes_reserve,
-                PolicyGuardianError::InvalidPmAmmReserve
-            );
-            require_keys_eq!(
-                sec_no_acc.key(),
-                s_pool.no_reserve,
-                PolicyGuardianError::InvalidPmAmmReserve
-            );
             let sy_data = sec_yes_acc.try_borrow_data()?;
             let sn_data = sec_no_acc.try_borrow_data()?;
-            s_pool.evaluate_quote(
-                parse_token_account_amount(&sy_data)?,
-                parse_token_account_amount(&sn_data)?,
+            evaluate_pool_bytes_quote(
+                &s_data,
+                sec_yes_acc.key,
+                sec_no_acc.key,
+                &sy_data,
+                &sn_data,
                 clock.unix_timestamp,
             )?
         };
@@ -165,11 +148,8 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
             sec_quote.cdf_fp,
             policy.copula_corr_bps,
         )?;
-        ((joint_fp
-            .checked_mul(BPS_DENOMINATOR as u128)
-            .ok_or(PolicyGuardianError::MathOverflow)?)
-            / PM_AMM_SCALE)
-            .min(BPS_DENOMINATOR as u128) as u16
+        // joint_fp <= 1e12 fits in u64: 1-CU hardware div64 instead of ~450-CU u128 div
+        ((joint_fp as u64) / 100_000_000u64).min(BPS_DENOMINATOR as u64) as u16
     } else {
         pm_quote.prob_bps
     };
