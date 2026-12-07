@@ -121,6 +121,152 @@ fn div_pm_amm_scale(x: u128) -> u128 {
     }
 }
 
+/// Lean pure-64-bit quote snapshot for on-chain `arm_protection` / `pm_amm_hedge` paths,
+/// keeping `z` in Q24 and `Phi(z)` in Q28 to eliminate redundant `Q28 <-> 1e12 <-> Q24` round-trips.
+#[derive(Clone, Copy, Debug)]
+pub struct PmAmmFastQuote {
+    pub prob_bps: u16,
+    pub total_collateral: u64,
+    pub executable_depth_usdg: u64,
+    pub liq_ratio_bps: u16,
+    pub z_q24: i64,
+    pub cdf_q28: u64,
+}
+
+/// Zero-copy pure-64-bit quote evaluation for `arm_protection` and `pm_amm_hedge`.
+/// Eliminates all intermediate 1e12 <-> Q28 <-> Q24 conversions and avoids computing `l_eff_raw / l_init_raw`
+/// by deriving `liq_ratio_bps` directly from `sqrt((T - t) / (T - t_0))`.
+#[inline(never)]
+pub fn evaluate_pool_bytes_fast(
+    pool_data: &[u8],
+    expected_yes_key: &Pubkey,
+    expected_no_key: &Pubkey,
+    yes_data: &[u8],
+    no_data: &[u8],
+    current_time: i64,
+) -> Result<PmAmmFastQuote> {
+    require!(
+        pool_data.len() >= PM_AMM_POOL_LEN && pool_data[0..8] == PM_AMM_POOL_ACCOUNT_DISC,
+        PolicyGuardianError::InvalidPmAmmPool
+    );
+    require!(
+        &pool_data[40..72] == expected_yes_key.as_ref()
+            && &pool_data[72..104] == expected_no_key.as_ref(),
+        PolicyGuardianError::InvalidPmAmmReserve
+    );
+    let yes_amount = parse_token_account_amount(yes_data)?;
+    let no_amount = parse_token_account_amount(no_data)?;
+
+    let liquidity_param = u128::from_le_bytes(pool_data[168..184].try_into().unwrap());
+    let initial_liquidity = u128::from_le_bytes(pool_data[184..200].try_into().unwrap());
+    let creation_time = i64::from_le_bytes(pool_data[200..208].try_into().unwrap());
+    let maturity_time = i64::from_le_bytes(pool_data[208..216].try_into().unwrap());
+    let is_dynamic = pool_data[216] != 0;
+    let total_collateral = u64::from_le_bytes(pool_data[217..225].try_into().unwrap());
+
+    if maturity_time > 0 {
+        require!(
+            current_time < maturity_time,
+            PolicyGuardianError::PmAmmPoolExpired
+        );
+    }
+
+    // Fast native 64-bit path for pools in [$1 .. $10B USDG]
+    let base_raw = div_pm_amm_scale(if is_dynamic { initial_liquidity } else { liquidity_param });
+    let (l_eff_u, liq_ratio_bps, fallback_needed) = if !is_dynamic {
+        if base_raw >= 1_000_000 && base_raw < (1u128 << 36) {
+            (base_raw as u64, BPS_DENOMINATOR as u16, false)
+        } else {
+            (0, 0, true)
+        }
+    } else {
+        let total_duration = maturity_time.saturating_sub(creation_time);
+        let remaining = maturity_time.saturating_sub(current_time);
+        if remaining <= 0 || total_duration <= 0 {
+            return err!(PolicyGuardianError::PmAmmZeroLiquidity);
+        }
+        if remaining >= total_duration {
+            if base_raw >= 1_000_000 && base_raw < (1u128 << 36) {
+                (base_raw as u64, BPS_DENOMINATOR as u16, false)
+            } else {
+                (0, 0, true)
+            }
+        } else {
+            let rem_u = remaining as u64;
+            let dur_u = total_duration as u64;
+            if rem_u < (1u64 << 33) && base_raw >= 1_000_000 && base_raw < (1u128 << 34) {
+                let ratio_q30 = (rem_u << 30) / dur_u;
+                if ratio_q30 > 0 {
+                    let sqrt_q30 = isqrt_u64(ratio_q30 << 30);
+                    let l_u = ((base_raw as u64).wrapping_mul(sqrt_q30)) >> 30;
+                    if l_u >= 1_000_000 {
+                        let lr = ((sqrt_q30.wrapping_mul(BPS_DENOMINATOR as u64)) >> 30)
+                            .min(BPS_DENOMINATOR as u64) as u16;
+                        (l_u, lr, false)
+                    } else {
+                        (0, 0, true)
+                    }
+                } else {
+                    (0, 0, true)
+                }
+            } else {
+                (0, 0, true)
+            }
+        }
+    };
+
+    if !fallback_needed {
+        let abs_diff_u = yes_amount.abs_diff(no_amount);
+        let neg = no_amount < yes_amount;
+        if abs_diff_u < (1u64 << 35) {
+            let max_z_q28 = 8u64 << 28;
+            let abs_z_q28 = if abs_diff_u > l_eff_u.wrapping_mul(8) {
+                max_z_q28
+            } else {
+                ((abs_diff_u << 28) / l_eff_u).min(max_z_q28)
+            };
+            let (cdf_q28, phi_q28) = gaussian_cdf_and_pdf_q28(abs_z_q28, neg);
+            let prob_bps = ((cdf_q28.wrapping_mul(BPS_DENOMINATOR as u64)) >> 28)
+                .min(BPS_DENOMINATOR as u64) as u16;
+            let executable_depth_usdg = (l_eff_u.wrapping_mul(phi_q28)) >> 28;
+            let cap_q24 = 6i64 << 24;
+            let z_q24_abs = (abs_z_q28 >> 4).min(cap_q24 as u64) as i64;
+            let z_q24 = if neg { -z_q24_abs } else { z_q24_abs };
+            return Ok(PmAmmFastQuote {
+                prob_bps,
+                total_collateral,
+                executable_depth_usdg,
+                liq_ratio_bps,
+                z_q24,
+                cdf_q28,
+            });
+        }
+    }
+
+    let q = evaluate_quote_fields(
+        liquidity_param,
+        initial_liquidity,
+        creation_time,
+        maturity_time,
+        is_dynamic,
+        total_collateral,
+        yes_amount,
+        no_amount,
+        current_time,
+    )?;
+    let cap = 6 * PM_AMM_SCALE_I128;
+    let z_q24 = ((q.z_score.clamp(-cap, cap) * 1_180_591_621i128) >> 46) as i64;
+    let cdf_q28 = ((q.cdf_fp * 1_180_591_621u128) >> 42) as u64;
+    Ok(PmAmmFastQuote {
+        prob_bps: q.prob_bps,
+        total_collateral: q.total_collateral,
+        executable_depth_usdg: q.executable_depth_usdg,
+        liq_ratio_bps: q.liq_ratio_bps,
+        z_q24,
+        cdf_q28,
+    })
+}
+
 /// Zero-copy quote evaluation directly from raw pool + reserve account bytes,
 /// verifying pool discriminator and YES/NO reserve pubkeys in-place without
 /// copying unused Pubkeys (`market`, `collateral_reserve`, `lp_mint`) onto the SBF stack.
@@ -384,7 +530,7 @@ fn fp_div_signed(a: i128, b: i128) -> Result<i128> {
 }
 
 /// Fast pure-64-bit division-free exp(-z_q28) for Q28-scaled z >= 0 -> Q28 result in [0, 2^28].
-/// Uses ln(2) range reduction + degree-7 Horner polynomial in native u64 (error < 2e-7, zero u128).
+/// Uses ln(2) range reduction + degree-7 Horner polynomial in native u64 wrapping ops (provably overflow-free).
 #[inline(always)]
 fn exp_neg_q28(z_q28: u64) -> u64 {
     const Q28: u64 = 1u64 << 28;
@@ -403,18 +549,18 @@ fn exp_neg_q28(z_q28: u64) -> u64 {
     if z_q28 >= (34u64 << 28) {
         return 0;
     }
-    let k = ((z_q28 * INV_LN2_Q28) >> 56) as u32;
+    let k = (z_q28.wrapping_mul(INV_LN2_Q28) >> 56) as u32;
     if k >= 34 {
         return 0;
     }
-    let r = z_q28.saturating_sub((k as u64) * LN2_Q28);
-    let p = C6.saturating_sub((r * C7) >> 28);
-    let p = C5.saturating_sub((r * p) >> 28);
-    let p = C4.saturating_sub((r * p) >> 28);
-    let p = C3.saturating_sub((r * p) >> 28);
-    let p = C2.saturating_sub((r * p) >> 28);
-    let p = Q28.saturating_sub((r * p) >> 28);
-    let exp_r = Q28.saturating_sub((r * p) >> 28);
+    let r = z_q28.saturating_sub((k as u64).wrapping_mul(LN2_Q28));
+    let p = C6.wrapping_sub(r.wrapping_mul(C7) >> 28);
+    let p = C5.wrapping_sub(r.wrapping_mul(p) >> 28);
+    let p = C4.wrapping_sub(r.wrapping_mul(p) >> 28);
+    let p = C3.wrapping_sub(r.wrapping_mul(p) >> 28);
+    let p = C2.wrapping_sub(r.wrapping_mul(p) >> 28);
+    let p = Q28.wrapping_sub(r.wrapping_mul(p) >> 28);
+    let exp_r = Q28.wrapping_sub(r.wrapping_mul(p) >> 28);
     exp_r >> k
 }
 
@@ -451,6 +597,52 @@ pub fn gaussian_pdf(x: i128) -> Result<u128> {
     Ok(((phi_q28 * 244_140_625u64) >> 16) as u128)
 }
 
+/// Pure native 64-bit Q28 Abramowitz & Stegun 26.2.17 CDF & PDF kernel.
+/// Input `abs_q28 <= 8 * 2^28`, returns `(cdf_q28, phi_q28)` in `[0, 2^28]` (zero u128, zero overflow checks).
+#[inline(never)]
+fn gaussian_cdf_and_pdf_q28(abs_q28: u64, is_negative: bool) -> (u64, u64) {
+    const Q28: u64 = 1u64 << 28;
+    const INV_SQRT_2PI_Q28: u64 = 107_090_253;
+    if abs_q28 == 0 {
+        return (Q28 >> 1, INV_SQRT_2PI_Q28);
+    }
+    if abs_q28 >= (8u64 << 28) {
+        return (if is_negative { 0 } else { Q28 }, 0);
+    }
+
+    const P_Q28: u64 = 62_180_899;
+    const B1_Q28: i64 = 85_733_327;
+    const B2_Q28: i64 = -95_714_361;
+    const B3_Q28: i64 = 478_211_842;
+    const B4_Q28: i64 = -488_889_679;
+    const B5_Q28: i64 = 357_092_823;
+
+    let px_q28 = P_Q28.wrapping_mul(abs_q28) >> 28;
+    let denom_q28 = Q28.wrapping_add(px_q28);
+    let t_q28 = ((1u64 << 56) / denom_q28) as i64;
+
+    let inner = B4_Q28.wrapping_add(B5_Q28.wrapping_mul(t_q28) >> 28);
+    let inner = B3_Q28.wrapping_add(inner.wrapping_mul(t_q28) >> 28);
+    let inner = B2_Q28.wrapping_add(inner.wrapping_mul(t_q28) >> 28);
+    let inner = B1_Q28.wrapping_add(inner.wrapping_mul(t_q28) >> 28);
+    let poly_q28 = inner.wrapping_mul(t_q28) >> 28;
+
+    let half_x2_q28 = abs_q28.wrapping_mul(abs_q28) >> 29;
+    let phi_q28 = INV_SQRT_2PI_Q28.wrapping_mul(exp_neg_q28(half_x2_q28)) >> 28;
+    let tail_q28 = (phi_q28 as i64).wrapping_mul(poly_q28) >> 28;
+    let tail_u = if tail_q28 <= 0 {
+        0u64
+    } else {
+        (tail_q28 as u64).min(Q28)
+    };
+    let cdf_q28 = if is_negative {
+        tail_u
+    } else {
+        Q28.wrapping_sub(tail_u)
+    };
+    (cdf_q28, phi_q28)
+}
+
 /// Standard normal CDF Phi(x) and PDF phi(x) together via native 64-bit Q28 Abramowitz & Stegun 26.2.17
 /// (error < 2e-7). Zero 128-bit divisions and zero 128-bit multiplies inside the polynomial/exp core.
 #[inline(never)]
@@ -464,44 +656,11 @@ pub fn gaussian_cdf_and_pdf(x: i128) -> Result<(u128, u128)> {
     if x > MAX_ABS_GAUSSIAN_INPUT {
         return Ok((PM_AMM_SCALE, 0));
     }
-
-    const INV_SQRT_2PI_Q28: u64 = 107_090_253;
-    const P_Q28: u64 = 62_180_899;
-    const B1_Q28: i64 = 85_733_327;
-    const B2_Q28: i64 = -95_714_361;
-    const B3_Q28: i64 = 478_211_842;
-    const B4_Q28: i64 = -488_889_679;
-    const B5_Q28: i64 = 357_092_823;
-
-    let is_negative = x < 0;
     let abs_q28 = ((x.unsigned_abs() * 1_180_591_621u128) >> 42) as u64;
-    let px_q28 = (P_Q28 * abs_q28) >> 28;
-    let denom_q28 = (1u64 << 28) + px_q28;
-    let t_q28 = ((1u64 << 56) / denom_q28) as i64;
-
-    let inner = B4_Q28 + ((B5_Q28 * t_q28) >> 28);
-    let inner = B3_Q28 + ((inner * t_q28) >> 28);
-    let inner = B2_Q28 + ((inner * t_q28) >> 28);
-    let inner = B1_Q28 + ((inner * t_q28) >> 28);
-    let poly_q28 = (inner * t_q28) >> 28;
-
-    let half_x2_q28 = (abs_q28 * abs_q28) >> 29;
-    let phi_q28 = (INV_SQRT_2PI_Q28 * exp_neg_q28(half_x2_q28)) >> 28;
-    let tail_q28 = ((phi_q28 as i64) * poly_q28) >> 28;
-    let tail_u = if tail_q28 <= 0 {
-        0u128
-    } else {
-        (((tail_q28 as u64) * 244_140_625u64) >> 16) as u128
-    }
-    .min(PM_AMM_SCALE);
-
-    let phi_fp = ((phi_q28 * 244_140_625u64) >> 16) as u128;
-    let cdf = if is_negative {
-        tail_u
-    } else {
-        PM_AMM_SCALE.saturating_sub(tail_u)
-    };
-    Ok((cdf, phi_fp))
+    let (cdf_q28, phi_q28) = gaussian_cdf_and_pdf_q28(abs_q28, x < 0);
+    let cdf = (cdf_q28.wrapping_mul(244_140_625u64) >> 16) as u128;
+    let phi = (phi_q28.wrapping_mul(244_140_625u64) >> 16) as u128;
+    Ok((cdf.min(PM_AMM_SCALE), phi))
 }
 
 /// Standard normal CDF Phi(x) via Abramowitz & Stegun 26.2.17 (error < 7.5e-8).
@@ -564,6 +723,75 @@ static RSQRT_LUT: [u32; 64] = [
     49_009_385, 52_644_524, 57_230_632, 63_270_844, 71_742_393, 84_886_745, 109_588_316, 189_812_531,
 ];
 
+/// Pure 64-bit Q24 Gauss-Legendre bivariate copula core -> returns `joint_q24` in `[0, 2^24]`.
+/// Zero u128/i128, zero divisions inside loop, zero overflow-check branches (all intermediates < 2^60).
+#[inline(never)]
+fn bivariate_copula_q24(a: i64, b: i64, p1_q28: u64, p2_q28: u64, rho_bps: i16) -> Result<u64> {
+    require!(
+        rho_bps.abs() <= MAX_COPULA_CORR_BPS,
+        PolicyGuardianError::InvalidCopulaCorrelation
+    );
+
+    const Q24: u64 = 1u64 << 24;
+    // p1_q28 * p2_q28 >> 32 -> Q24 exact!
+    let indep_q24 = p1_q28.wrapping_mul(p2_q28) >> 32;
+    if rho_bps == 0 {
+        return Ok(indep_q24);
+    }
+
+    let a2_b2 = a.wrapping_mul(a).wrapping_add(b.wrapping_mul(b)) >> 24;
+    let two_ab = a.wrapping_mul(b) >> 23;
+    // rho_bps * 2^24 / 10000 via multiply-shift (round(2^24 * 2^20 / 10000) = 1_759_218_604 -> >> 20):
+    // For |rho_bps| <= 9500, exact to < 1e-8 (zero division!)
+    let rho_q24: i64 = ((rho_bps as i64).wrapping_mul(1_759_218_604i64)) >> 20;
+    let mut integral_q24: u64 = 0;
+
+    for k in 0..6 {
+        let r = rho_q24.wrapping_mul(GL6_T_Q24[k] as i64) >> 24;
+        let ru = r.unsigned_abs();
+        let r2 = ru.wrapping_mul(ru) >> 24;
+        let omr2 = Q24.saturating_sub(r2);
+        if omr2 == 0 {
+            continue;
+        }
+        let idx = ((r2 >> 18) as usize).min(63);
+        let y0 = RSQRT_LUT[idx] as u64;
+        let y0_sq = y0.wrapping_mul(y0) >> 24;
+        let uy2 = omr2.wrapping_mul(y0_sq) >> 24;
+        let inv_sqrt = y0.wrapping_mul((3u64 << 24).saturating_sub(uy2)) >> 25;
+        let inv_omr2 = inv_sqrt.wrapping_mul(inv_sqrt) >> 24;
+
+        let two_r_ab = r.wrapping_mul(two_ab) >> 24;
+        let quad = a2_b2.wrapping_sub(two_r_ab).max(0) as u64;
+        let exp_arg_q28 = quad.wrapping_mul(inv_omr2) >> 21;
+        if exp_arg_q28 >= (34u64 << 28) {
+            continue;
+        }
+        let exp_q24 = exp_neg_q28(exp_arg_q28) >> 4;
+        let term_q24 = (((GL6_W2PI_Q24[k] as u64).wrapping_mul(inv_sqrt) >> 24)
+            .wrapping_mul(exp_q24))
+            >> 24;
+        integral_q24 = integral_q24.wrapping_add(term_q24);
+    }
+
+    let delta_q24 = rho_q24.wrapping_mul(integral_q24 as i64) >> 24;
+    let joint_i = (indep_q24 as i64).wrapping_add(delta_q24);
+    Ok(joint_i.clamp(0, Q24 as i64) as u64)
+}
+
+/// Direct pure-64-bit Bivariate Copula probability in basis points for on-chain `arm_protection` / `pm_amm_hedge`.
+#[inline(always)]
+pub fn gaussian_bivariate_cdf_fast_bps(
+    z1_q24: i64,
+    z2_q24: i64,
+    p1_q28: u64,
+    p2_q28: u64,
+    rho_bps: i16,
+) -> Result<u16> {
+    let joint_q24 = bivariate_copula_q24(z1_q24, z2_q24, p1_q28, p2_q28, rho_bps)?;
+    Ok(((joint_q24.wrapping_mul(BPS_DENOMINATOR as u64)) >> 24).min(BPS_DENOMINATOR as u64) as u16)
+}
+
 /// Evaluates Phi_2(z1, z2; rho) reusing precomputed marginal CDFs p1 = Phi(z1), p2 = Phi(z2).
 /// Division-free, sqrt-free, pure native 64-bit Q24 6-point Gauss-Legendre quadrature using a
 /// 64-entry .rodata `1/sqrt(1-u)` LUT + 1 Newton-Raphson rsqrt refinement and fused `W/(2*pi)` weights.
@@ -575,58 +803,14 @@ pub fn gaussian_bivariate_cdf_with_marginals(
     p2: u128,
     rho_bps: i16,
 ) -> Result<u128> {
-    require!(
-        rho_bps.abs() <= MAX_COPULA_CORR_BPS,
-        PolicyGuardianError::InvalidCopulaCorrelation
-    );
-
-    // Division-free p1 * p2 / 1e12 via Q40 shift (p1, p2 in [0, 1e12])
-    let p1_q40 = (p1 * 4_722_366_483u128) >> 32;
-    let indep = (p1_q40 * p2) >> 40;
-    if rho_bps == 0 {
-        return Ok(indep);
-    }
-
-    const Q24: u64 = 1u64 << 24;
     let cap = 6 * PM_AMM_SCALE_I128;
     let a = ((z1.clamp(-cap, cap) * 1_180_591_621i128) >> 46) as i64;
     let b = ((z2.clamp(-cap, cap) * 1_180_591_621i128) >> 46) as i64;
-    let a2_b2 = (a * a + b * b) >> 24;
-    let two_ab = (a * b) >> 23;
-
-    let rho_q24: i64 = ((rho_bps as i64) * (Q24 as i64)) / (BPS_DENOMINATOR as i64);
-    let mut integral_q24: u64 = 0;
-
-    for k in 0..6 {
-        let r = (rho_q24 * (GL6_T_Q24[k] as i64)) >> 24;
-        let ru = r.unsigned_abs();
-        let r2 = (ru * ru) >> 24;
-        let omr2 = Q24.saturating_sub(r2);
-        if omr2 == 0 {
-            continue;
-        }
-        let idx = ((r2 >> 18) as usize).min(63);
-        let y0 = RSQRT_LUT[idx] as u64;
-        let y0_sq = (y0 * y0) >> 24;
-        let uy2 = (omr2 * y0_sq) >> 24;
-        let inv_sqrt = (y0 * ((3u64 << 24).saturating_sub(uy2))) >> 25;
-        let inv_omr2 = (inv_sqrt * inv_sqrt) >> 24;
-
-        let two_r_ab = (r * two_ab) >> 24;
-        let quad = (a2_b2 - two_r_ab).max(0) as u64;
-        let exp_arg_q28 = (quad * inv_omr2) >> 21;
-        if exp_arg_q28 >= (34u64 << 28) {
-            continue;
-        }
-        let exp_q24 = exp_neg_q28(exp_arg_q28) >> 4;
-        let term_q24 = ((((GL6_W2PI_Q24[k] as u64) * inv_sqrt) >> 24) * exp_q24) >> 24;
-        integral_q24 = integral_q24.saturating_add(term_q24);
-    }
-
-    let delta_q24 = (rho_q24 * (integral_q24 as i64)) >> 24;
-    let delta_fp = ((delta_q24 as i128) * 244_140_625i128) >> 12;
-    let joint_i = (indep as i128).saturating_add(delta_fp);
-    Ok(joint_i.clamp(0, PM_AMM_SCALE_I128) as u128)
+    let p1_q28 = ((p1 * 1_180_591_621u128) >> 42) as u64;
+    let p2_q28 = ((p2 * 1_180_591_621u128) >> 42) as u64;
+    let joint_q24 = bivariate_copula_q24(a, b, p1_q28, p2_q28, rho_bps)?;
+    // Exact Q24 -> 1e12: 1e12 / 2^24 = 244_140_625 / 2^12
+    Ok(((joint_q24 as u128 * 244_140_625u128) >> 12).min(PM_AMM_SCALE))
 }
 
 #[cfg(test)]

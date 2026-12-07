@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, POLICY_SEED};
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{evaluate_pool_bytes_quote, gaussian_bivariate_cdf_with_marginals};
+use crate::pm_amm::{evaluate_pool_bytes_fast, gaussian_bivariate_cdf_fast_bps};
 use crate::state::{PolicyArmed, ProtectionPolicy, TriggerDirection};
 
 /// Two-phase anti-flash-loan arming instruction (Audit H1).
@@ -73,7 +73,7 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
         let pool_data = ctx.accounts.pm_amm_pool.try_borrow_data()?;
         let yes_data = ctx.accounts.pm_amm_yes_reserve.try_borrow_data()?;
         let no_data = ctx.accounts.pm_amm_no_reserve.try_borrow_data()?;
-        evaluate_pool_bytes_quote(
+        evaluate_pool_bytes_fast(
             &pool_data,
             ctx.accounts.pm_amm_yes_reserve.key,
             ctx.accounts.pm_amm_no_reserve.key,
@@ -126,7 +126,7 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
             let s_data = sec_pool_acc.try_borrow_data()?;
             let sy_data = sec_yes_acc.try_borrow_data()?;
             let sn_data = sec_no_acc.try_borrow_data()?;
-            evaluate_pool_bytes_quote(
+            evaluate_pool_bytes_fast(
                 &s_data,
                 sec_yes_acc.key,
                 sec_no_acc.key,
@@ -141,15 +141,13 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
             PolicyGuardianError::InsufficientExecutableDepth
         );
 
-        let joint_fp = gaussian_bivariate_cdf_with_marginals(
-            pm_quote.z_score,
-            sec_quote.z_score,
-            pm_quote.cdf_fp,
-            sec_quote.cdf_fp,
+        gaussian_bivariate_cdf_fast_bps(
+            pm_quote.z_q24,
+            sec_quote.z_q24,
+            pm_quote.cdf_q28,
+            sec_quote.cdf_q28,
             policy.copula_corr_bps,
-        )?;
-        // joint_fp <= 1e12 fits in u64: 1-CU hardware div64 instead of ~450-CU u128 div
-        ((joint_fp as u64) / 100_000_000u64).min(BPS_DENOMINATOR as u64) as u16
+        )?
     } else {
         pm_quote.prob_bps
     };

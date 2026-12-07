@@ -3,13 +3,12 @@ use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::invoke_signed;
 
 use crate::constants::{
-    BPS_DENOMINATOR, DELEGATE_SEED, MAX_ARM_WINDOW_SLOTS, PM_AMM_BUY_OUTCOME_DISC,
-    PM_AMM_PROGRAM_ID, PM_AMM_SWAP_DISC, POLICY_SEED, SPL_TOKEN_PROGRAM_ID,
+    DELEGATE_SEED, MAX_ARM_WINDOW_SLOTS, PM_AMM_BUY_OUTCOME_DISC, PM_AMM_PROGRAM_ID,
+    PM_AMM_SWAP_DISC, POLICY_SEED, SPL_TOKEN_PROGRAM_ID,
 };
 use crate::errors::PolicyGuardianError;
 use crate::pm_amm::{
-    evaluate_pool_bytes_quote, gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool,
-    parse_token_account_amount,
+    evaluate_pool_bytes_fast, gaussian_bivariate_cdf_fast_bps, parse_token_account_amount,
 };
 use crate::state::{PmAmmHedgeExecuted, ProtectionPolicy, TriggerDirection};
 
@@ -195,38 +194,28 @@ pub fn execute_hedge_handler<'info>(
     }
 
     // 1. Re-verify live PREDICT pm-AMM Gaussian quote + depth + optional 2-Pool Copula on-chain
-    let (pm_quote, expected_market) = {
+    let pm_quote = {
         let pool_data = ctx.accounts.pm_amm_pool.try_borrow_data()?;
-        let pool = parse_pm_amm_pool(&pool_data)?;
-        require_keys_eq!(
-            ctx.accounts.pm_amm_yes_reserve.key(),
-            pool.yes_reserve,
-            PolicyGuardianError::InvalidPmAmmReserve
-        );
-        require_keys_eq!(
-            ctx.accounts.pm_amm_no_reserve.key(),
-            pool.no_reserve,
-            PolicyGuardianError::InvalidPmAmmReserve
-        );
-        require_keys_eq!(
-            ctx.accounts.pm_amm_collateral_reserve.key(),
-            pool.collateral_reserve,
-            PolicyGuardianError::InvalidPmAmmReserve
-        );
         let yes_data = ctx.accounts.pm_amm_yes_reserve.try_borrow_data()?;
         let no_data = ctx.accounts.pm_amm_no_reserve.try_borrow_data()?;
-        let q = pool.evaluate_quote(
-            parse_token_account_amount(&yes_data)?,
-            parse_token_account_amount(&no_data)?,
+        let q = evaluate_pool_bytes_fast(
+            &pool_data,
+            ctx.accounts.pm_amm_yes_reserve.key,
+            ctx.accounts.pm_amm_no_reserve.key,
+            &yes_data,
+            &no_data,
             clock.unix_timestamp,
         )?;
-        (q, pool.market)
+        require!(
+            &pool_data[8..40] == ctx.accounts.pm_amm_market.key.as_ref(),
+            PolicyGuardianError::InvalidPmAmmPool
+        );
+        require!(
+            &pool_data[104..136] == ctx.accounts.pm_amm_collateral_reserve.key.as_ref(),
+            PolicyGuardianError::InvalidPmAmmReserve
+        );
+        q
     };
-    require_keys_eq!(
-        ctx.accounts.pm_amm_market.key(),
-        expected_market,
-        PolicyGuardianError::InvalidPmAmmPool
-    );
     require!(
         pm_quote.total_collateral >= policy.min_pool_collateral,
         PolicyGuardianError::InsufficientPoolCollateral
@@ -260,7 +249,7 @@ pub fn execute_hedge_handler<'info>(
             let sd = sec_pool_info.try_borrow_data()?;
             let sy = sec_yes_info.try_borrow_data()?;
             let sn = sec_no_info.try_borrow_data()?;
-            evaluate_pool_bytes_quote(
+            evaluate_pool_bytes_fast(
                 &sd,
                 sec_yes_info.key,
                 sec_no_info.key,
@@ -273,14 +262,13 @@ pub fn execute_hedge_handler<'info>(
             sec_quote.executable_depth_usdg >= policy.secondary_min_depth_usdg,
             PolicyGuardianError::InsufficientExecutableDepth
         );
-        let joint_fp = gaussian_bivariate_cdf_with_marginals(
-            pm_quote.z_score,
-            sec_quote.z_score,
-            pm_quote.cdf_fp,
-            sec_quote.cdf_fp,
+        effective_prob_bps = gaussian_bivariate_cdf_fast_bps(
+            pm_quote.z_q24,
+            sec_quote.z_q24,
+            pm_quote.cdf_q28,
+            sec_quote.cdf_q28,
             policy.copula_corr_bps,
         )?;
-        effective_prob_bps = ((joint_fp as u64) / 100_000_000u64).min(BPS_DENOMINATOR as u64) as u16;
     }
 
     let crossed = match policy.trigger_direction {
