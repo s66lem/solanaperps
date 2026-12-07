@@ -108,7 +108,8 @@ async function fetchCoinbaseCandles(product: string, tf: string): Promise<RawCan
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const product = searchParams.get("product") || "SOL-USD";
-  const tf = searchParams.get("tf") || "1H";
+  const rawTf = searchParams.get("tf") || "1H";
+  const tf = GECKO_TF[rawTf] ? rawTf : "1H";
 
   const safeProduct = SOLANA_POOLS[product] ? product : "SOL-USD";
   const key = `${safeProduct}:${tf}`;

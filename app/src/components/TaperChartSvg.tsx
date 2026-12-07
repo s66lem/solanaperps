@@ -455,17 +455,8 @@ function ChartCanvas({
         {Math.round(triggerProb * 100)}%
       </text>
 
-      {/* Current YES probability right-axis pill — ALWAYS rendered with >=6px gap + subtle leader tick when offset */}
+      {/* Current YES probability right-axis pill */}
       <g>
-        {curProbOffset && (
-          <polyline
-            points={`${padL + plotW - 4},${curProbY.toFixed(1)} ${padL + plotW},${curProbPillY.toFixed(1)}`}
-            fill="none"
-            stroke="#60A5FA"
-            strokeWidth="1"
-            strokeOpacity="0.7"
-          />
-        )}
         <rect x={padL + plotW + 1} y={curProbPillY - 7.5} width={padR - 3} height={15} rx={2} fill="#2563EB" fillOpacity="0.86" />
         <text
           x={padL + plotW + (padR - 1) / 2}

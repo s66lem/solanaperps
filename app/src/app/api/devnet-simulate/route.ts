@@ -24,7 +24,6 @@ const DEEP_FOMC_POOL = new PublicKey("4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6
 const CPI_POOL = new PublicKey("C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4");
 const THIN_SPOOF_POOL = new PublicKey("4R1DcWmcVaXFPuLuMMz73C9FD6PDysccp8LucnDbrSB3");
 const DUAL_COPULA_PDA = new PublicKey("13BJgdLxdFTnfPN1HPme3FQ6NdzVApQGtmXNrXMtXgBa");
-const STANDING_POLICY_PDA = new PublicKey("FEFURCZ2JPJWST3UXnFb7YQJDGjbKK1rptmn9VPpwNmt");
 const EXECUTED_V4_CPI_PDA = new PublicKey("BySxai5SfW9R2wQopShYb7MsZGTuwun4QyUVm4JZxHyT");
 const LIVE_SIM_V4_CPI_PDA = new PublicKey("2jEYSKM5bsZSYHsYoKrLGAS9dJU9g2B9Dbne6UoqpSMM");
 const SPL_TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");

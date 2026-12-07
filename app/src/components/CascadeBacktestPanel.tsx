@@ -139,7 +139,7 @@ export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultPr
                     <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#171C26" strokeWidth="1" />
                     {showLabel && (
                       <text x={padL - 5} y={y + 3} textAnchor="end" fill="#5E6673" fontSize="9" fontFamily="monospace">
-                        ${(val / 1000).toFixed(0)}k
+                        {val === 0 ? "$0" : `$${(val / 1000).toFixed(0)}k`}
                       </text>
                     )}
                   </g>
@@ -172,10 +172,10 @@ export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultPr
                   <div>
                     <div className="text-[#EAECEF]">
                       {w.startDate}→{w.endDate}{" "}
-                      <span className="text-[#F6465D]">({w.drawdownPct}%)</span>
+                      <span className="text-[#F6465D]">({w.drawdownPct.toFixed(1)}%)</span>
                     </div>
                     <div className="text-[10px] text-[#5E6673]">
-                      ${w.peakPrice} → ${w.troughPrice}
+                      ${w.peakPrice.toFixed(2)} → ${w.troughPrice.toFixed(2)}
                     </div>
                   </div>
                   <div className="text-right">

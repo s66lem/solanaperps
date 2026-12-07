@@ -187,8 +187,8 @@ const INITIAL_RULES: StandingRule[] = [
     perpMarketIndex: 1,
     side: "Short",
     baseSize: 0.08,
-    entryPrice: 60150,
-    liqPrice: 69400,
+    entryPrice: 48650,
+    liqPrice: 56200,
     watchingQuestion: "FOMC holds rates steady (May)",
     shortEvent: "FOMC steady (May)",
     pmAmmPoolAddress: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
@@ -212,8 +212,8 @@ const INITIAL_RULES: StandingRule[] = [
     perpMarketIndex: 2,
     side: "Long",
     baseSize: 1.5,
-    entryPrice: 1625,
-    liqPrice: 1310,
+    entryPrice: 1340,
+    liqPrice: 1120,
     watchingQuestion: "US CPI YoY ≥ 3.1%",
     shortEvent: "CPI ≥ 3.1%",
     pmAmmPoolAddress: "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4",
@@ -1276,8 +1276,8 @@ export default function TaperTerminalPage() {
     }
     const totalPnl =
       (telemetry.markets.SOL - 60.4) * 45 +
-      (telemetry.markets.BTC - 60150) * -0.08 +
-      (telemetry.markets.ETH - 1625) * 1.5;
+      (telemetry.markets.BTC - 48650) * -0.08 +
+      (telemetry.markets.ETH - 1340) * 1.5;
     return Math.max(400, 1450 + totalPnl);
   }, [telemetry.markets, mainnetPortfolioEquity]);
 
@@ -1954,17 +1954,6 @@ export default function TaperTerminalPage() {
                   <span className="text-[#0ECB81] font-medium">
                     {fmtUsd(replayStats.taperPnl, true)}
                     {replayStats.savedUsd > 1 ? ` (+${fmtUsd(replayStats.savedUsd)} saved)` : ""}
-                  </span>
-                </span>
-              ) : telemetry.polymarketRef?.live ? (
-                <span
-                  title={telemetry.polymarketRef.title}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#141821] border border-[#1E2533] text-[#9EA7B5] max-w-[320px] truncate"
-                >
-                  <span className="text-[#687282] shrink-0">Polymarket</span>
-                  <span className="truncate">{telemetry.polymarketRef.title}</span>
-                  <span className="text-[#EAECEF] font-medium shrink-0">
-                    {(telemetry.polymarketRef.probYes * 100).toFixed(1)}%
                   </span>
                 </span>
               ) : null}

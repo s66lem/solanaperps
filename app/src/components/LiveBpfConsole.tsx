@@ -24,8 +24,8 @@ const SCENARIOS: Array<{
   detail: string;
   kind: "pass" | "reject";
 }> = [
-  { id: "v4_cpi_live_hedge_pass", label: "Auto-hedge CPI fills", detail: "PolicyGuardian -> pm-AMM BuyOutcomeTokens + Swap + 0.005 SOL bounty", kind: "pass" },
-  { id: "copula_pass", label: "2-pool copula arms", detail: "FOMC x CPI joint Gaussian copula under 200k CU", kind: "pass" },
+  { id: "v4_cpi_live_hedge_pass", label: "Auto-hedge CPI fills", detail: "PolicyGuardian -> pm-AMM BuyOutcomeTokens + Swap + 0.005 SOL bounty (~177k CU)", kind: "pass" },
+  { id: "copula_pass", label: "2-pool copula arms", detail: "FOMC x CPI joint Gaussian copula (~23k CU, 11.5% of 200k default)", kind: "pass" },
   { id: "single_pass", label: "Deep pool arms", detail: "Single FOMC pool registers and arms", kind: "pass" },
   { id: "thin_spoof_6028", label: "Rejects thin pool", detail: "Error 6028: InsufficientExecutableDepth on $600 pool", kind: "reject" },
   { id: "copula_thin_leg_6028", label: "Rejects thin 2nd leg", detail: "Error 6028: copula blocked when secondary leg is thin", kind: "reject" },
