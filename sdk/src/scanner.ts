@@ -1,9 +1,9 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import { POLICY_GUARDIAN_PROGRAM_ID } from "./instructions.js";
 
-/** Anchor account discriminator for `ProtectionPolicy` (first 8 bytes of sha256("account:ProtectionPolicy")). */
-const POLICY_DISC = Buffer.from([173, 186, 173, 87, 15, 78, 134, 154]);
-const SPREAD_DISC = Buffer.from([198, 224, 132, 92, 161, 14, 48, 211]);
+/** Anchor account discriminators verified against `target/idl/policy_guardian.json` & live Devnet PDAs. */
+const POLICY_DISC = Buffer.from([162, 197, 49, 149, 67, 19, 145, 78]);
+const SPREAD_DISC = Buffer.from([56, 66, 157, 6, 5, 74, 217, 54]);
 
 export interface DiscoveredPolicySleeve {
   kind: "ProtectionPolicy";
@@ -103,16 +103,16 @@ export async function discoverSleeves(
         secondaryPmAmmPool,
         copulaCorrBps,
       });
-    } else if (d.subarray(0, 8).equals(SPREAD_DISC) && d.length >= 190) {
+    } else if (d.subarray(0, 8).equals(SPREAD_DISC) && d.length >= 215) {
       const owner = new PublicKey(d.subarray(8, 40));
       const keeper = new PublicKey(d.subarray(40, 72));
-      const driftSubAccountId = d.readUInt16LE(72);
-      const legAMarketIndex = d.readUInt16LE(74);
-      const legBMarketIndex = d.readUInt16LE(76);
+      const driftSubAccountId = d.readUInt16LE(104);
+      const legAMarketIndex = d.readUInt16LE(106);
+      const legBMarketIndex = d.readUInt16LE(108);
       const pmAmmPool = new PublicKey(d.subarray(110, 142));
       const triggerProbBps = d.readUInt16LE(143);
       const maxDeltaDriftUsdcRaw = d.readBigUInt64LE(179);
-      const executed = d[187] === 1;
+      const executed = d[188] === 1;
 
       out.push({
         kind: "SpreadPolicy",

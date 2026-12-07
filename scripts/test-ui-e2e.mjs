@@ -183,15 +183,31 @@ async function main() {
       "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').includes('Import Mainnet Drift')); if (b) b.click(); })()"
     );
     let importedOk = false;
+    let bodyAfterImport = "";
     for (let i = 0; i < 16; i++) {
       await sleep(400);
-      const t = await evalText("document.body.innerText");
-      if (t.includes("Loaded LIVE Mainnet Drift v2 trader")) {
+      bodyAfterImport = await evalText("document.body.innerText");
+      if (bodyAfterImport.includes("Loaded LIVE Mainnet Drift v2 trader")) {
         importedOk = true;
         break;
       }
     }
     assert("1-Click Live Mainnet Drift v2 Portfolio Import succeeds", importedOk);
+    assert(
+      "Equity syncs to live Mainnet Drift trader (replaces $52k demo equity)",
+      !bodyAfterImport.includes("Equity $52,") && bodyAfterImport.includes("× Demo")
+    );
+
+    // Click Hedge tab in right ticket & verify live Delegate PDA USDG balance + Reclaim YES button
+    await evalText(
+      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').trim() === 'Hedge'); if (b) b.click(); })()"
+    );
+    await sleep(400);
+    const bodyHedge = await evalText("document.body.innerText");
+    assert(
+      "Hedge tab displays live Delegate PDA USDG balance & 1-click Reclaim YES",
+      bodyHedge.includes("Delegate PDA:") && bodyHedge.includes("Reclaim YES")
+    );
     assert("Zero uncaught browser runtime exceptions", exceptions.length === 0, exceptions.join("; "));
 
     ws.close();

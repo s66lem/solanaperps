@@ -103,10 +103,16 @@ async function runPermissionlessScanner(devnetRpcUrl: string) {
 
   let totalBountySol = 0;
   for (const p of policies) {
-    if (p.permissionless) totalBountySol += p.bountySol;
+    const isUnconsumed = p.status !== "EXECUTED" && p.status !== "INACTIVE";
+    if (p.permissionless && isUnconsumed) totalBountySol += p.bountySol;
+    const netProfitSol = Math.max(0, p.bountySol - 0.000005);
     const mode = p.isCopula ? `Copula(rho=${(p.corrBps / 10000).toFixed(2)})` : "Single";
     const flags = [
-      p.permissionless ? `PERMISSIONLESS (${p.bountySol.toFixed(4)} SOL)` : "Owner-Keyed",
+      p.permissionless
+        ? isUnconsumed
+          ? `PERMISSIONLESS (${p.bountySol.toFixed(4)} SOL · +${netProfitSol.toFixed(6)} net)`
+          : `PERMISSIONLESS (BOUNTY PAID ${p.bountySol.toFixed(4)} SOL)`
+        : "Owner-Keyed",
       p.lockout ? "ReEntryLockout" : null,
       mode,
     ]

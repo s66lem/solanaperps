@@ -6,7 +6,17 @@ export const dynamic = "force-dynamic";
 const DEVNET_RPC = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
 const POLICY_GUARDIAN_PROGRAM_ID = new PublicKey("EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc");
 const DRIFT_PROGRAM_ID = new PublicKey("dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH");
+const DEEP_FOMC_POOL = new PublicKey("4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut");
+const SPL_TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const DEFAULT_OWNER = "93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu";
+
+function deriveAta(owner: PublicKey, mint: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), SPL_TOKEN_PROGRAM_ID.toBuffer(), mint.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID
+  )[0];
+}
 
 export interface DecodedOnChainPolicy {
   pubkey: string;
@@ -228,12 +238,43 @@ export async function GET(req: NextRequest) {
       POLICY_GUARDIAN_PROGRAM_ID
     );
 
-    const [driftInfo, rawPolicies] = await Promise.all([
+    const [driftInfo, fomcPoolInfo, rawPolicies] = await Promise.all([
       conn.getAccountInfo(driftUserPda),
+      conn.getAccountInfo(DEEP_FOMC_POOL),
       conn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID, {
         filters: [{ memcmp: { offset: 8, bytes: ownerPk.toBase58() } }],
       }),
     ]);
+
+    let delegateTokenBalances: { usdg: number; yes: number; yesMint: string | null; collateralMint: string | null } = {
+      usdg: 0,
+      yes: 0,
+      yesMint: null,
+      collateralMint: null,
+    };
+    try {
+      if (fomcPoolInfo && fomcPoolInfo.data.length >= 136) {
+        const yesRes = new PublicKey(fomcPoolInfo.data.subarray(40, 72));
+        const collRes = new PublicKey(fomcPoolInfo.data.subarray(104, 136));
+        const [yesResInfo, collResInfo] = await conn.getMultipleAccountsInfo([yesRes, collRes]);
+        if (yesResInfo && collResInfo && yesResInfo.data.length >= 32 && collResInfo.data.length >= 32) {
+          const yesMint = new PublicKey(yesResInfo.data.subarray(0, 32));
+          const collMint = new PublicKey(collResInfo.data.subarray(0, 32));
+          const [delCollInfo, delYesInfo] = await conn.getMultipleAccountsInfo([
+            deriveAta(expectedDelegatePda, collMint),
+            deriveAta(expectedDelegatePda, yesMint),
+          ]);
+          delegateTokenBalances = {
+            usdg: delCollInfo && delCollInfo.data.length >= 72 ? Number(delCollInfo.data.readBigUInt64LE(64)) / 1e6 : 0,
+            yes: delYesInfo && delYesInfo.data.length >= 72 ? Number(delYesInfo.data.readBigUInt64LE(64)) / 1e6 : 0,
+            yesMint: yesMint.toBase58(),
+            collateralMint: collMint.toBase58(),
+          };
+        }
+      }
+    } catch {
+      // non-fatal
+    }
 
     const onChainDelegate =
       driftInfo && driftInfo.data.length >= 72
@@ -258,6 +299,7 @@ export async function GET(req: NextRequest) {
       delegateBound: onChainDelegate === expectedDelegatePda.toBase58(),
       usdcSpotBalance,
       perpPositions,
+      delegateTokenBalances,
       activePoliciesCount: policies.filter((p) => p.active && !p.executed).length,
       policies,
       fetchedAt: Date.now(),
