@@ -91,8 +91,8 @@ export function ConvexPayoffSvg({
   return (
     <div className="bg-[#0B0D11] border border-[#1A1F29] rounded-[5px] p-2 space-y-1">
       <div className="flex items-center justify-between text-[10.5px] font-mono-num">
-        <span className="text-[#EAECEF] font-medium">Synthetic Event-Put Convex Payoff</span>
-        <span className="text-[#0ECB81]">Kelly pm-AMM Split: ${kellyHedgeUsdg} USDG</span>
+        <span className="text-[#EAECEF] font-medium">Event payoff curve</span>
+        <span className="text-[#0ECB81]">Suggested hedge: ${kellyHedgeUsdg}</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[108px] block">
         <line x1={padL} y1={zeroY} x2={W - padR} y2={zeroY} stroke="#232936" strokeWidth="1" />
@@ -113,8 +113,8 @@ export function ConvexPayoffSvg({
         <text x={W - padR} y={H - 3} textAnchor="end" fill="#5E6673" fontSize="8.5" fontFamily="monospace">+24%</text>
       </svg>
       <div className="flex items-center justify-between text-[10px] font-mono-num text-[#687282]">
-        <span className="text-[#F6465D]">--- Unprotected (Liq Cliff)</span>
-        <span className="text-[#0ECB81]">— Taper Convex Floor (pm-AMM Impact {(avgExecProb * 100).toFixed(1)}%)</span>
+        <span className="text-[#F6465D]">--- Unprotected</span>
+        <span className="text-[#0ECB81]">— Taper floor (avg fill {(avgExecProb * 100).toFixed(1)}%)</span>
       </div>
     </div>
   );

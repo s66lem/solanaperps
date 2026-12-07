@@ -64,10 +64,12 @@ export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultPr
   return (
     <div className="p-3 space-y-2.5 text-[11.5px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-[#EAECEF] font-medium">Real Historical OHLCV Backtest</span>
-          <span className="font-mono-num text-[10.5px] text-[#5E6673]">
-            {data ? `${data.barsCount} × 6H bars (${data.startDate}–${data.endDate}, Spot ${data.spotReturnPct > 0 ? "+" : ""}${data.spotReturnPct}%)` : "Loading live Coinbase 6H candles…"}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[#EAECEF] font-medium">Spot-candle backtest</span>
+          <span className="font-mono-num text-[10.5px] text-[#687282]">
+            {data
+              ? `${data.startDate}–${data.endDate} · ${product.replace("-USD", "")} ${data.spotReturnPct > 0 ? "+" : ""}${data.spotReturnPct}%`
+              : "Loading Coinbase 6H candles…"}
           </span>
         </div>
 
@@ -106,7 +108,7 @@ export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultPr
 
       {loading && !data ? (
         <div className="h-[130px] flex items-center justify-center font-mono-num text-[#687282]">
-          Fetching 350 real 6H exchange candles for {product}…
+          Loading 6H candles for {product}…
         </div>
       ) : error ? (
         <div className="h-[110px] flex items-center justify-center font-mono-num text-[#F6465D]">{error}</div>
@@ -124,19 +126,22 @@ export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultPr
               </div>
               <span className="text-[#0ECB81] font-semibold">
                 {data.metrics.taper.edgeVsUnprotectedUsd >= 0 ? "+" : ""}$
-                {data.metrics.taper.edgeVsUnprotectedUsd.toLocaleString()} Edge
+                {data.metrics.taper.edgeVsUnprotectedUsd.toLocaleString()} vs unprotected
               </span>
             </div>
             <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-[112px] block">
-              {[0, 0.5, 1].map((frac) => {
+              {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
                 const y = padT + (1 - frac) * plotH;
                 const val = Math.round(frac * maxEq);
+                const showLabel = frac === 0 || frac === 0.5 || frac === 1;
                 return (
                   <g key={frac}>
                     <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#171C26" strokeWidth="1" />
-                    <text x={padL - 5} y={y + 3} textAnchor="end" fill="#5E6673" fontSize="9" fontFamily="monospace">
-                      ${(val / 1000).toFixed(0)}k
-                    </text>
+                    {showLabel && (
+                      <text x={padL - 5} y={y + 3} textAnchor="end" fill="#5E6673" fontSize="9" fontFamily="monospace">
+                        ${(val / 1000).toFixed(0)}k
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -150,13 +155,16 @@ export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultPr
                 {data.endDate} (${data.endPrice})
               </text>
             </svg>
+            <div className="text-[10px] text-[#5E6673] pt-1">
+              Simulated on Coinbase 6H spot candles; hedge priced at model depth, not historical PREDICT fills.
+            </div>
           </div>
 
-          {/* Dated Real Historical Drawdown Windows */}
+          {/* Dated Drawdown Windows */}
           <div className="lg:col-span-5 space-y-1.5 font-mono-num text-[11px]">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-[0.04em] text-[#5E6673]">
-              <span>Worst Dated {product} Drawdowns</span>
-              <span>{data.metrics.taper.taperTranchesFired} Cuts · {data.metrics.taper.spoofSpikesBlocked} Thin Blocked</span>
+            <div className="flex items-center justify-between text-[10px] text-[#687282]">
+              <span>Worst {product.replace("-USD", "")} drawdowns</span>
+              <span>{data.metrics.taper.taperTranchesFired} cuts · {data.metrics.taper.spoofSpikesBlocked} thin blocked</span>
             </div>
             <div className="divide-y divide-[#151922] border border-[#1A1F29] rounded-[5px] bg-[#0B0D11]">
               {data.crashWindows.map((w, idx) => (
@@ -172,9 +180,11 @@ export function CascadeBacktestPanel({ defaultProduct = "SOL-USD" }: { defaultPr
                   </div>
                   <div className="text-right">
                     <div className={w.unprotectedLiq ? "text-[#F6465D] font-semibold" : "text-[#848E9C]"}>
-                      Unp: {w.unprotectedLiq ? "LIQ -$10k" : `$${w.unprotectedPnl.toLocaleString()}`}
+                      Unprotected: {w.unprotectedLiq ? "LIQ -$10k" : `${w.unprotectedPnl < 0 ? "-" : ""}$${Math.abs(w.unprotectedPnl).toLocaleString()}`}
                     </div>
-                    <div className="text-[#0ECB81]">Taper: ${w.taperPnl.toLocaleString()}</div>
+                    <div className="text-[#0ECB81]">
+                      Taper: {w.taperPnl < 0 ? "-" : ""}${Math.abs(w.taperPnl).toLocaleString()}
+                    </div>
                   </div>
                 </div>
               ))}

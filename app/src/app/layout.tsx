@@ -25,11 +25,11 @@ export const metadata: Metadata = {
   metadataBase: new URL(metadataBaseUrl),
   title: "Taper — Event-Aware Perp Protection",
   description:
-    "Non-custodial Solana perp risk terminal bridging Drift Protocol v2, PREDICT Spark Gaussian pm-AMM markets, and OrbitFlare WebSockets.",
+    "Non-custodial Solana perp risk terminal bridging Drift Protocol v2 and PREDICT Spark Gaussian pm-AMM markets.",
   openGraph: {
     title: "Taper — Event-Aware Perp Sleeve on Solana",
     description:
-      "Non-custodial Drift v2 Delegate PDA gated by on-chain PREDICT Spark Gaussian pm-AMM depth & 2-pool Copula triggers.",
+      "Reduce Drift perp exposure automatically when PREDICT pm-AMM odds and executable pool depth both clear.",
     images: [{ url: "/og-preview.png", width: 1440, height: 900, alt: "Taper Event-Aware Perp Terminal" }],
     type: "website",
   },
@@ -37,7 +37,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Taper — Event-Aware Perp Sleeve on Solana",
     description:
-      "Non-custodial Drift v2 Delegate PDA gated by on-chain PREDICT Spark Gaussian pm-AMM depth & 2-pool Copula triggers.",
+      "Reduce Drift perp exposure automatically when PREDICT pm-AMM odds and executable pool depth both clear.",
     images: ["/og-preview.png"],
   },
 };

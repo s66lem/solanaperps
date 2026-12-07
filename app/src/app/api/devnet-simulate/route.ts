@@ -3,8 +3,9 @@ import {
   ComputeBudgetProgram,
   Connection,
   PublicKey,
-  Transaction,
   TransactionInstruction,
+  TransactionMessage,
+  VersionedTransaction,
 } from "@solana/web3.js";
 import {
   buildRegisterPolicyIx,
@@ -40,15 +41,66 @@ export type DevnetSimScenario =
   | "copula_thin_leg_6028"
   | "v4_cpi_replay_6007";
 
-async function readPoolReserves(conn: Connection, poolPk: PublicKey): Promise<{ yes: PublicKey; no: PublicKey }> {
-  const info = await conn.getAccountInfo(poolPk);
-  if (!info || info.data.length < 104) {
-    throw new Error(`Pool account ${poolPk.toBase58()} not found on Devnet`);
+const poolReserveCache = new Map<
+  string,
+  { market: PublicKey; yes: PublicKey; no: PublicKey; coll: PublicKey; yesMint?: PublicKey; noMint?: PublicKey; collMint?: PublicKey }
+>();
+const devnetConn = new Connection(DEVNET_RPC, "confirmed");
+
+async function readPoolMeta(
+  conn: Connection,
+  poolPk: PublicKey,
+  withMints = false
+): Promise<{
+  market: PublicKey;
+  yes: PublicKey;
+  no: PublicKey;
+  coll: PublicKey;
+  yesMint?: PublicKey;
+  noMint?: PublicKey;
+  collMint?: PublicKey;
+}> {
+  const key = poolPk.toBase58();
+  const cached = poolReserveCache.get(key);
+  if (cached && (!withMints || (cached.yesMint && cached.noMint && cached.collMint))) {
+    return cached;
   }
-  return {
+  const info = await conn.getAccountInfo(poolPk);
+  if (!info || info.data.length < 136) {
+    throw new Error(`Pool account ${key} not found on Devnet`);
+  }
+  const meta: {
+    market: PublicKey;
+    yes: PublicKey;
+    no: PublicKey;
+    coll: PublicKey;
+    yesMint?: PublicKey;
+    noMint?: PublicKey;
+    collMint?: PublicKey;
+  } = {
+    market: new PublicKey(info.data.subarray(8, 40)),
     yes: new PublicKey(info.data.subarray(40, 72)),
     no: new PublicKey(info.data.subarray(72, 104)),
+    coll: new PublicKey(info.data.subarray(104, 136)),
   };
+  if (withMints) {
+    const [yesInfo, noInfo, collInfo] = await conn.getMultipleAccountsInfo([
+      meta.yes,
+      meta.no,
+      meta.coll,
+    ]);
+    if (!yesInfo || !noInfo || !collInfo) throw new Error("Missing Devnet reserve accounts");
+    meta.yesMint = new PublicKey(yesInfo.data.subarray(0, 32));
+    meta.noMint = new PublicKey(noInfo.data.subarray(0, 32));
+    meta.collMint = new PublicKey(collInfo.data.subarray(0, 32));
+  }
+  poolReserveCache.set(key, meta);
+  return meta;
+}
+
+async function readPoolReserves(conn: Connection, poolPk: PublicKey): Promise<{ yes: PublicKey; no: PublicKey }> {
+  const meta = await readPoolMeta(conn, poolPk, false);
+  return { yes: meta.yes, no: meta.no };
 }
 
 function buildArmIx(
@@ -78,34 +130,33 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const scenario = (body?.scenario || "copula_pass") as DevnetSimScenario;
-    const conn = new Connection(DEVNET_RPC, "confirmed");
+    const conn = devnetConn;
 
-    const tx = new Transaction();
+    const instructions: TransactionInstruction[] = [];
+    const tx = {
+      add: (...ixs: TransactionInstruction[]) => instructions.push(...ixs),
+    };
     let title = "";
     let expectedOutcome: "PASS" | "REJECT" = "PASS";
+    let expectedErrorCode: number | null = null;
 
     if (scenario === "v4_cpi_live_hedge_pass") {
       title =
-        "Live Devnet V4 Dual-Protocol CPI: PolicyGuardian -> EwanSpark/pmAMM (BuyOutcomeTokens + Swap NO->YES + 0.005 SOL Bounty)";
+        "Auto-hedge CPI: PolicyGuardian → pm-AMM (BuyOutcomeTokens + Swap NO→YES + 0.005 SOL bounty)";
       expectedOutcome = "PASS";
-      const [fomcInfo, cpiInfo] = await conn.getMultipleAccountsInfo([DEEP_FOMC_POOL, CPI_POOL]);
-      if (!fomcInfo || !cpiInfo) throw new Error("Missing Devnet pm-AMM pools");
-      const fomcMarket = new PublicKey(fomcInfo.data.subarray(8, 40));
-      const fomcYes = new PublicKey(fomcInfo.data.subarray(40, 72));
-      const fomcNo = new PublicKey(fomcInfo.data.subarray(72, 104));
-      const fomcColl = new PublicKey(fomcInfo.data.subarray(104, 136));
-      const cpiYes = new PublicKey(cpiInfo.data.subarray(40, 72));
-      const cpiNo = new PublicKey(cpiInfo.data.subarray(72, 104));
-
-      const [yesInfo, noInfo, collInfo] = await conn.getMultipleAccountsInfo([
-        fomcYes,
-        fomcNo,
-        fomcColl,
+      const [fomcMeta, cpiMeta] = await Promise.all([
+        readPoolMeta(conn, DEEP_FOMC_POOL, true),
+        readPoolMeta(conn, CPI_POOL, false),
       ]);
-      if (!yesInfo || !noInfo || !collInfo) throw new Error("Missing Devnet reserve accounts");
-      const yesMint = new PublicKey(yesInfo.data.subarray(0, 32));
-      const noMint = new PublicKey(noInfo.data.subarray(0, 32));
-      const collMint = new PublicKey(collInfo.data.subarray(0, 32));
+      const fomcMarket = fomcMeta.market;
+      const fomcYes = fomcMeta.yes;
+      const fomcNo = fomcMeta.no;
+      const fomcColl = fomcMeta.coll;
+      const cpiYes = cpiMeta.yes;
+      const cpiNo = cpiMeta.no;
+      const yesMint = fomcMeta.yesMint!;
+      const noMint = fomcMeta.noMint!;
+      const collMint = fomcMeta.collMint!;
       const delegatePda = deriveDelegatePda(DEMO_OWNER, 0);
 
       const data = Buffer.alloc(32);
@@ -144,7 +195,7 @@ export async function POST(req: NextRequest) {
         })
       );
     } else if (scenario === "copula_pass") {
-      title = "Live Devnet sBPFv3: 2-Pool FOMC × CPI Gaussian Copula arm_protection (Unbudgeted <200k CU)";
+      title = "2-pool FOMC × CPI copula arm_protection (<200k CU)";
       expectedOutcome = "PASS";
       const [fomcRes, cpiRes] = await Promise.all([
         readPoolReserves(conn, DEEP_FOMC_POOL),
@@ -158,7 +209,7 @@ export async function POST(req: NextRequest) {
         ])
       );
     } else if (scenario === "single_pass") {
-      title = "Live Devnet sBPFv3: Single-Pool Deep FOMC ($4,500) register_policy + arm_protection";
+      title = "Single deep FOMC pool register_policy + arm_protection";
       expectedOutcome = "PASS";
       const fomcRes = await readPoolReserves(conn, DEEP_FOMC_POOL);
       tx.add(
@@ -191,12 +242,10 @@ export async function POST(req: NextRequest) {
         )
       );
     } else if (scenario === "thin_spoof_6028") {
-      title = "Live Devnet Attack Test: Thin $600 Pool Spoof (>70% YES) -> Expect Error 6028";
+      title = "Rejects thin $600 pool spoof (>70% YES) — Error 6028";
       expectedOutcome = "REJECT";
-      const [thinRes, cpiRes] = await Promise.all([
-        readPoolReserves(conn, THIN_SPOOF_POOL),
-        readPoolReserves(conn, CPI_POOL),
-      ]);
+      expectedErrorCode = 6028;
+      const thinRes = await readPoolReserves(conn, THIN_SPOOF_POOL);
       // Register ephemeral policy on thin pool + immediately attempt arm_protection inside one simulated tx!
       tx.add(
         buildRegisterPolicyIx({
@@ -227,10 +276,10 @@ export async function POST(req: NextRequest) {
           thinRes.no
         )
       );
-      void cpiRes;
     } else if (scenario === "copula_thin_leg_6028") {
-      title = "Live Devnet Attack Test: 2-Pool Copula Poisoned w/ Thin $600 Leg -> Expect Error 6028";
+      title = "Rejects 2-pool copula with thin secondary leg — Error 6028";
       expectedOutcome = "REJECT";
+      expectedErrorCode = 6028;
       const [fomcRes, thinRes] = await Promise.all([
         readPoolReserves(conn, DEEP_FOMC_POOL),
         readPoolReserves(conn, THIN_SPOOF_POOL),
@@ -273,8 +322,9 @@ export async function POST(req: NextRequest) {
         )
       );
     } else if (scenario === "zero_depth_6002") {
-      title = "Live Devnet Attack Test: Register Policy w/ min_depth=0 (Audit M2) -> Expect Error 6002";
+      title = "Rejects zero depth gate (min_depth = 0) — Error 6002";
       expectedOutcome = "REJECT";
+      expectedErrorCode = 6002;
       tx.add(
         buildRegisterPolicyIx({
           owner: DEMO_OWNER,
@@ -298,8 +348,9 @@ export async function POST(req: NextRequest) {
         })
       );
     } else if (scenario === "spread_legs_6036") {
-      title = "Live Devnet Attack Test: V3 SpreadPolicy w/ Identical Legs (SOL/SOL) -> Expect Error 6036";
+      title = "Rejects identical spread legs (SOL / SOL) — Error 6036";
       expectedOutcome = "REJECT";
+      expectedErrorCode = 6036;
       tx.add(
         buildRegisterSpreadPolicyIx({
           owner: DEMO_OWNER,
@@ -319,8 +370,9 @@ export async function POST(req: NextRequest) {
         })
       );
     } else if (scenario === "v4_cpi_replay_6007") {
-      title = "Live Devnet Attack Test: Replay Consumed V4 pm-AMM CPI Policy (T60) -> Expect Error 6007";
+      title = "Rejects replay of already-executed policy — Error 6007";
       expectedOutcome = "REJECT";
+      expectedErrorCode = 6007;
       const [fomcRes, cpiRes] = await Promise.all([
         readPoolReserves(conn, DEEP_FOMC_POOL),
         readPoolReserves(conn, CPI_POOL),
@@ -336,16 +388,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unknown simulation scenario" }, { status: 400 });
     }
 
-    const { blockhash } = await conn.getLatestBlockhash("confirmed");
-    tx.recentBlockhash = blockhash;
-    tx.feePayer = DEMO_OWNER;
+    const msgV0 = new TransactionMessage({
+      payerKey: DEMO_OWNER,
+      recentBlockhash: "11111111111111111111111111111111",
+      instructions,
+    }).compileToV0Message();
+    const vtx = new VersionedTransaction(msgV0);
 
-    const sim = await conn.simulateTransaction(tx);
+    const sim = await conn.simulateTransaction(vtx, {
+      replaceRecentBlockhash: true,
+      sigVerify: false,
+    });
     const logs = sim.value.logs || [];
     const anchorErrLine = logs.find((l) => l.includes("AnchorError")) || null;
     const cuConsumed = sim.value.unitsConsumed ?? 0;
     const succeeded = sim.value.err === null;
-    const verifiedAsExpected = expectedOutcome === "PASS" ? succeeded : !succeeded;
+    const customErrMatch = JSON.stringify(sim.value.err ?? "").match(/"Custom"\s*:\s*(\d+)/);
+    const actualErrorCode = customErrMatch ? Number(customErrMatch[1]) : null;
+    const verifiedAsExpected =
+      expectedOutcome === "PASS"
+        ? succeeded
+        : !succeeded &&
+          (expectedErrorCode === null ||
+            actualErrorCode === expectedErrorCode ||
+            Boolean(anchorErrLine?.includes(`Error Number: ${expectedErrorCode}`)));
     const rpcMs = Math.round(performance.now() - t0);
 
     return NextResponse.json({
@@ -355,6 +421,8 @@ export async function POST(req: NextRequest) {
       scenario,
       title,
       expectedOutcome,
+      expectedErrorCode,
+      actualErrorCode,
       succeeded,
       verifiedAsExpected,
       computeUnitsConsumed: cuConsumed,

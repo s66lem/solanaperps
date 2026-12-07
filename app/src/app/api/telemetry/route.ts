@@ -16,6 +16,9 @@ interface LiveDevnetPoolEntry {
 
 let cachedPools: { at: number; items: LiveDevnetPoolEntry[] } | null = null;
 let cachedPolymarket: { at: number; probYes: number; title: string; live: boolean } | null = null;
+let cachedPrimaryReserves: { yesPk: string; noPk: string } | null = null;
+let cachedTelemetry: { at: number; payload: Record<string, unknown> } | null = null;
+let inflightTelemetry: Promise<Record<string, unknown>> | null = null;
 
 function readEnvLocal(): Record<string, string> {
   const candidates = [
@@ -70,19 +73,28 @@ function gaussianCdf(z: number): number {
 }
 
 export async function GET() {
+  const headers = {
+    "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
+  };
+  if (cachedTelemetry && Date.now() - cachedTelemetry.at < 3_000) {
+    return NextResponse.json(cachedTelemetry.payload, { headers });
+  }
+  if (!inflightTelemetry) {
+    inflightTelemetry = buildTelemetryPayload().finally(() => {
+      inflightTelemetry = null;
+    });
+  }
+  const payload = await inflightTelemetry;
+  cachedTelemetry = { at: Date.now(), payload };
+  return NextResponse.json(payload, { headers });
+}
+
+async function buildTelemetryPayload(): Promise<Record<string, unknown>> {
   const env = readEnvLocal();
   const orbitflareUrl = process.env.ORBITFLARE_RPC_URL || env.ORBITFLARE_RPC_URL || "https://api.mainnet-beta.solana.com";
   const devnetUrl = process.env.SOLANA_RPC_URL || env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
   const usingOrbitFlare = Boolean(process.env.ORBITFLARE_RPC_URL || env.ORBITFLARE_RPC_URL);
 
-  let slot = 0;
-  let feedLatencyMs = 45;
-  let solPriceUsd = 72.14;
-  let btcPriceUsd = 59751.82;
-  let ethPriceUsd = 1700.64;
-  let orbitflareOk = false;
-
-  // Live Solana Mainnet Pyth Pull Oracle V2 + Drift v2 PerpMarket PDAs (single OrbitFlare batch)
   const mainnetAccounts = [
     "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE", // Pyth SOL/USD
     "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo", // Pyth BTC/USD
@@ -92,116 +104,153 @@ export async function GET() {
     "25Eax9W8SA3wpCQFhJEGyHhQ2NDHEshZEDzyMNtthR8D", // Drift ETH-PERP
   ];
 
-  const driftFunding: Record<
-    "SOL" | "BTC" | "ETH",
-    { funding1hPct: number; fundingAprPct: number; basisBps: number; live: boolean }
-  > = {
-    SOL: { funding1hPct: 0.0042, fundingAprPct: 3.7, basisBps: 10, live: false },
-    BTC: { funding1hPct: 0.0031, fundingAprPct: 2.7, basisBps: 7, live: false },
-    ETH: { funding1hPct: 0.0025, fundingAprPct: 2.2, basisBps: 6, live: false },
-  };
-
-  try {
-    const [slotResp, acctResp] = await Promise.all([
-      rpcCall(orbitflareUrl, "getSlot", [{ commitment: "confirmed" }]),
-      rpcCall(orbitflareUrl, "getMultipleAccounts", [mainnetAccounts, { encoding: "base64" }]),
-    ]);
-    if (typeof slotResp.result === "number") {
-      slot = slotResp.result;
-      feedLatencyMs = slotResp.latencyMs;
-      orbitflareOk = true;
-    }
-    const vals = acctResp.result?.value || [];
-    const parsePythPrice = (entry: any, fallback: number) => {
-      if (!entry?.data?.[0]) return fallback;
-      const buf = Buffer.from(entry.data[0], "base64");
-      if (buf.length < 96) return fallback;
-      const raw = Number(buf.readBigInt64LE(73));
-      const expo = buf.readInt32LE(89);
-      const p = raw * Math.pow(10, expo);
-      return Number.isFinite(p) && p > 0 ? Number(p.toFixed(2)) : fallback;
+  const fetchMainnet = async () => {
+    let slot = 0;
+    let feedLatencyMs = 45;
+    let solPriceUsd = 72.14;
+    let btcPriceUsd = 59751.82;
+    let ethPriceUsd = 1700.64;
+    let orbitflareOk = false;
+    const driftFunding: Record<
+      "SOL" | "BTC" | "ETH",
+      { funding1hPct: number; fundingAprPct: number; basisBps: number; live: boolean }
+    > = {
+      SOL: { funding1hPct: 0.0042, fundingAprPct: 3.7, basisBps: 10, live: false },
+      BTC: { funding1hPct: 0.0031, fundingAprPct: 2.7, basisBps: 7, live: false },
+      ETH: { funding1hPct: 0.0025, fundingAprPct: 2.2, basisBps: 6, live: false },
     };
-    const parseDriftFunding = (
-      entry: any,
-      fallback: { funding1hPct: number; fundingAprPct: number; basisBps: number; live: boolean }
-    ) => {
-      if (!entry?.data?.[0]) return fallback;
-      const buf = Buffer.from(entry.data[0], "base64");
-      if (buf.length < 808) return fallback;
-      const oracleTwap = Number(buf.readBigInt64LE(720)) / 1e6;
-      const markTwap = Number(buf.readBigInt64LE(752)) / 1e6;
-      if (!(oracleTwap > 0 && markTwap > 0)) return fallback;
-      const premium = (markTwap - oracleTwap) / oracleTwap;
-      const funding1hPct = (premium / 24) * 100;
-      const fundingAprPct = funding1hPct * 24 * 365;
-      const basisBps = Math.round(premium * 10_000);
-      return {
-        funding1hPct: Number(funding1hPct.toFixed(4)),
-        fundingAprPct: Number(fundingAprPct.toFixed(1)),
-        basisBps,
-        live: true,
+    try {
+      const [slotResp, acctResp] = await Promise.all([
+        rpcCall(orbitflareUrl, "getSlot", [{ commitment: "confirmed" }]),
+        rpcCall(orbitflareUrl, "getMultipleAccounts", [mainnetAccounts, { encoding: "base64" }]),
+      ]);
+      if (typeof slotResp.result === "number") {
+        slot = slotResp.result;
+        feedLatencyMs = slotResp.latencyMs;
+        orbitflareOk = true;
+      }
+      const vals = acctResp.result?.value || [];
+      const parsePythPrice = (entry: any, fallback: number) => {
+        if (!entry?.data?.[0]) return fallback;
+        const buf = Buffer.from(entry.data[0], "base64");
+        if (buf.length < 96) return fallback;
+        const raw = Number(buf.readBigInt64LE(73));
+        const expo = buf.readInt32LE(89);
+        const p = raw * Math.pow(10, expo);
+        return Number.isFinite(p) && p > 0 ? Number(p.toFixed(2)) : fallback;
       };
-    };
-    solPriceUsd = parsePythPrice(vals[0], solPriceUsd);
-    btcPriceUsd = parsePythPrice(vals[1], btcPriceUsd);
-    ethPriceUsd = parsePythPrice(vals[2], ethPriceUsd);
-    driftFunding.SOL = parseDriftFunding(vals[3], driftFunding.SOL);
-    driftFunding.BTC = parseDriftFunding(vals[4], driftFunding.BTC);
-    driftFunding.ETH = parseDriftFunding(vals[5], driftFunding.ETH);
-  } catch {
-    // Graceful fallback if RPC transiently fails
-  }
-
-  // Live Devnet PREDICT pm-AMM Pool read (unexpired FOMC Dynamic Gaussian pool created on Devnet)
-  let devnetPool = {
-    pubkey: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
-    probYes: 0.785,
-    executableDepthUsdg: 435.0,
-    totalCollateralUsdg: 2500,
-    live: false,
+      const parseDriftFunding = (
+        entry: any,
+        fallback: { funding1hPct: number; fundingAprPct: number; basisBps: number; live: boolean }
+      ) => {
+        if (!entry?.data?.[0]) return fallback;
+        const buf = Buffer.from(entry.data[0], "base64");
+        if (buf.length < 808) return fallback;
+        const oracleTwap = Number(buf.readBigInt64LE(720)) / 1e6;
+        const markTwap = Number(buf.readBigInt64LE(752)) / 1e6;
+        if (!(oracleTwap > 0 && markTwap > 0)) return fallback;
+        const premium = (markTwap - oracleTwap) / oracleTwap;
+        const funding1hPct = (premium / 24) * 100;
+        const fundingAprPct = funding1hPct * 24 * 365;
+        const basisBps = Math.round(premium * 10_000);
+        return {
+          funding1hPct: Number(funding1hPct.toFixed(4)),
+          fundingAprPct: Number(fundingAprPct.toFixed(1)),
+          basisBps,
+          live: true,
+        };
+      };
+      solPriceUsd = parsePythPrice(vals[0], solPriceUsd);
+      btcPriceUsd = parsePythPrice(vals[1], btcPriceUsd);
+      ethPriceUsd = parsePythPrice(vals[2], ethPriceUsd);
+      driftFunding.SOL = parseDriftFunding(vals[3], driftFunding.SOL);
+      driftFunding.BTC = parseDriftFunding(vals[4], driftFunding.BTC);
+      driftFunding.ETH = parseDriftFunding(vals[5], driftFunding.ETH);
+    } catch {
+      // non-fatal
+    }
+    return { slot, feedLatencyMs, solPriceUsd, btcPriceUsd, ethPriceUsd, orbitflareOk, driftFunding };
   };
 
-  try {
-    const poolResp = await rpcCall(devnetUrl, "getAccountInfo", [
-      devnetPool.pubkey,
-      { encoding: "base64" },
-    ]);
-    if (poolResp.result?.value?.data?.[0]) {
-      const buf = Buffer.from(poolResp.result.value.data[0], "base64");
-      if (buf.length >= 228) {
-        const L = Number(readU128LE(buf, 168)) / 1e18;
-        const totalColl = Number(buf.readBigUInt64LE(217)) / 1e6;
-        const yesPk = buf.subarray(40, 72);
-        const noPk = buf.subarray(72, 104);
-        const { PublicKey } = await import("@solana/web3.js");
-        const resResp = await rpcCall(devnetUrl, "getMultipleAccounts", [
-          [new PublicKey(yesPk).toBase58(), new PublicKey(noPk).toBase58()],
+  const fetchPrimaryPool = async () => {
+    const fallback = {
+      pubkey: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
+      probYes: 0.785,
+      executableDepthUsdg: 435.0,
+      totalCollateralUsdg: 2500,
+      live: false,
+    };
+    try {
+      if (cachedPrimaryReserves) {
+        const resp = await rpcCall(devnetUrl, "getMultipleAccounts", [
+          [fallback.pubkey, cachedPrimaryReserves.yesPk, cachedPrimaryReserves.noPk],
           { encoding: "base64" },
         ]);
-        const rVals = resResp.result?.value || [];
-        if (rVals[0]?.data?.[0] && rVals[1]?.data?.[0] && L > 0) {
-          const x = Number(Buffer.from(rVals[0].data[0], "base64").readBigUInt64LE(64)) / 1e6;
-          const y = Number(Buffer.from(rVals[1].data[0], "base64").readBigUInt64LE(64)) / 1e6;
-          const z = (y - x) / L;
-          const p = gaussianCdf(z);
-          const depth = L * (Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI));
-          devnetPool = {
-            pubkey: devnetPool.pubkey,
-            probYes: Number(p.toFixed(4)),
-            executableDepthUsdg: Number(depth.toFixed(2)),
-            totalCollateralUsdg: totalColl,
-            live: true,
-          };
+        const vals = resp.result?.value || [];
+        if (vals[0]?.data?.[0] && vals[1]?.data?.[0] && vals[2]?.data?.[0]) {
+          const buf = Buffer.from(vals[0].data[0], "base64");
+          const L = Number(readU128LE(buf, 168)) / 1e18;
+          const totalColl = Number(buf.readBigUInt64LE(217)) / 1e6;
+          if (L > 0) {
+            const x = Number(Buffer.from(vals[1].data[0], "base64").readBigUInt64LE(64)) / 1e6;
+            const y = Number(Buffer.from(vals[2].data[0], "base64").readBigUInt64LE(64)) / 1e6;
+            const z = (y - x) / L;
+            const p = gaussianCdf(z);
+            const depth = L * (Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI));
+            return {
+              pubkey: fallback.pubkey,
+              probYes: Number(p.toFixed(4)),
+              executableDepthUsdg: Number(depth.toFixed(2)),
+              totalCollateralUsdg: totalColl,
+              live: true,
+            };
+          }
         }
       }
+      const poolResp = await rpcCall(devnetUrl, "getAccountInfo", [
+        fallback.pubkey,
+        { encoding: "base64" },
+      ]);
+      if (poolResp.result?.value?.data?.[0]) {
+        const buf = Buffer.from(poolResp.result.value.data[0], "base64");
+        if (buf.length >= 228) {
+          const L = Number(readU128LE(buf, 168)) / 1e18;
+          const totalColl = Number(buf.readBigUInt64LE(217)) / 1e6;
+          const { PublicKey } = await import("@solana/web3.js");
+          const yesPk = new PublicKey(buf.subarray(40, 72)).toBase58();
+          const noPk = new PublicKey(buf.subarray(72, 104)).toBase58();
+          cachedPrimaryReserves = { yesPk, noPk };
+          const resResp = await rpcCall(devnetUrl, "getMultipleAccounts", [
+            [yesPk, noPk],
+            { encoding: "base64" },
+          ]);
+          const rVals = resResp.result?.value || [];
+          if (rVals[0]?.data?.[0] && rVals[1]?.data?.[0] && L > 0) {
+            const x = Number(Buffer.from(rVals[0].data[0], "base64").readBigUInt64LE(64)) / 1e6;
+            const y = Number(Buffer.from(rVals[1].data[0], "base64").readBigUInt64LE(64)) / 1e6;
+            const z = (y - x) / L;
+            const p = gaussianCdf(z);
+            const depth = L * (Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI));
+            return {
+              pubkey: fallback.pubkey,
+              probYes: Number(p.toFixed(4)),
+              executableDepthUsdg: Number(depth.toFixed(2)),
+              totalCollateralUsdg: totalColl,
+              live: true,
+            };
+          }
+        }
+      }
+    } catch {
+      // non-fatal
     }
-  } catch {
-    // non-fatal
-  }
+    return fallback;
+  };
 
-  // Live Devnet PREDICT pm-AMM top pools scan (30s in-memory cache so telemetry stays <50ms)
-  let devnetPools: LiveDevnetPoolEntry[] = cachedPools?.items ?? [];
-  if (!cachedPools || Date.now() - cachedPools.at > 30_000) {
+  const fetchPoolCatalog = async (): Promise<LiveDevnetPoolEntry[]> => {
+    if (cachedPools && Date.now() - cachedPools.at <= 30_000) {
+      return cachedPools.items;
+    }
     try {
       const { PublicKey } = await import("@solana/web3.js");
       const poolsResp = await rpcCall(devnetUrl, "getProgramAccounts", [
@@ -238,7 +287,7 @@ export async function GET() {
         ]);
         const mVals = mktResp.result?.value || [];
         const rVals = resResp.result?.value || [];
-        devnetPools = rawPools.map((p: any, i: number) => {
+        const items: LiveDevnetPoolEntry[] = rawPools.map((p: any, i: number) => {
           let title = `PREDICT Pool ${p.pubkey.slice(0, 6)}…`;
           if (mVals[i]?.data?.[0]) {
             const mb = Buffer.from(mVals[i].data[0], "base64");
@@ -270,13 +319,80 @@ export async function GET() {
             isDynamic: p.isDynamic,
           };
         });
-        cachedPools = { at: Date.now(), items: devnetPools };
+        cachedPools = { at: Date.now(), items };
+        return items;
       }
     } catch {
       // non-fatal
     }
-  }
+    return cachedPools?.items ?? [];
+  };
 
+  const fetchPolymarket = async () => {
+    if (cachedPolymarket && Date.now() - cachedPolymarket.at <= 60_000) {
+      return cachedPolymarket;
+    }
+    const fallback = cachedPolymarket ?? {
+      at: 0,
+      probYes: 0.68,
+      title: "Fed holds rates steady",
+      live: false,
+    };
+    try {
+      const pmRes = await fetch(
+        "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=25&order=volume24hr&ascending=false",
+        { signal: AbortSignal.timeout(2500), cache: "no-store" }
+      );
+      if (pmRes.ok) {
+        const list = (await pmRes.json()) as any[];
+        const parseYes = (m: any) => {
+          try {
+            const prices = JSON.parse(m?.outcomePrices || "[]");
+            const p = Number(prices[0]);
+            return Number.isFinite(p) ? p : NaN;
+          } catch {
+            return NaN;
+          }
+        };
+        const isBalanced = (m: any) => {
+          const p = parseYes(m);
+          return Number.isFinite(p) && p >= 0.08 && p <= 0.92;
+        };
+        const match =
+          list.find((m) => isBalanced(m) && /fed|fomc|interest rate|cpi|recession|bitcoin|solana/i.test(String(m?.question || ""))) ||
+          list.find((m) => isBalanced(m)) ||
+          list.find((m) => {
+            const p = parseYes(m);
+            return Number.isFinite(p) && p > 0.01 && p < 0.99;
+          });
+        if (match) {
+          const p = parseYes(match);
+          if (Number.isFinite(p) && p > 0.01 && p < 0.99) {
+            const fresh = {
+              at: Date.now(),
+              probYes: Number(p.toFixed(4)),
+              title: String(match.question || "Polymarket Macro Reference").trim(),
+              live: true,
+            };
+            cachedPolymarket = fresh;
+            return fresh;
+          }
+        }
+      }
+    } catch {
+      // non-fatal fallback
+    }
+    return fallback;
+  };
+
+  const [mainnet, primaryPool, devnetPools, polymarketRef] = await Promise.all([
+    fetchMainnet(),
+    fetchPrimaryPool(),
+    fetchPoolCatalog(),
+    fetchPolymarket(),
+  ]);
+
+  let devnetPool = primaryPool;
   if (devnetPools.length > 0 && !devnetPool.live) {
     devnetPool = {
       pubkey: devnetPools[0].pubkey,
@@ -287,71 +403,27 @@ export async function GET() {
     };
   }
 
-  // Cross-venue Polymarket Gamma API lookup for live FOMC / Fed odds basis comparison (60s cache)
-  let polymarketRef = cachedPolymarket ?? {
-    at: 0,
-    probYes: 0.68,
-    title: "Fed holds rates steady",
-    live: false,
-  };
-  if (!cachedPolymarket || Date.now() - cachedPolymarket.at > 60_000) {
-    try {
-      const pmRes = await fetch(
-        "https://gamma-api.polymarket.com/markets?active=true&closed=false&limit=25&order=volume24hr&ascending=false",
-        { signal: AbortSignal.timeout(3000), cache: "no-store" }
-      );
-      if (pmRes.ok) {
-        const list = (await pmRes.json()) as any[];
-        const match =
-          list.find((m) => /fed|fomc|interest rate|bps|cpi/i.test(String(m?.question || ""))) ||
-          list.find((m) => Array.isArray(JSON.parse(m?.outcomePrices || "[]")));
-        if (match) {
-          const prices = JSON.parse(match.outcomePrices || "[]");
-          const p = Number(prices[0]);
-          if (Number.isFinite(p) && p > 0.01 && p < 0.99) {
-            polymarketRef = {
-              at: Date.now(),
-              probYes: Number(p.toFixed(4)),
-              title: String(match.question || "Polymarket Macro Ref").slice(0, 48),
-              live: true,
-            };
-            cachedPolymarket = polymarketRef;
-          }
-        }
-      }
-    } catch {
-      // non-fatal fallback
-    }
-  }
-
-  return NextResponse.json(
-    {
-      provider: usingOrbitFlare ? "OrbitFlare Mainnet" : "Public Mainnet RPC",
-      orbitflareOk,
-      slot,
-      feedLatencyMs,
-      markets: {
-        SOL: solPriceUsd,
-        BTC: btcPriceUsd,
-        ETH: ethPriceUsd,
-      },
-      driftFunding,
-      devnetPool,
-      devnetPools,
-      polymarketRef: {
-        probYes: polymarketRef.probYes,
-        title: polymarketRef.title,
-        live: polymarketRef.live,
-      },
-      policyGuardianProgramId: "EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc",
-      pmAmmProgramId: "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV",
-      driftProgramId: "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH",
-      timestamp: Date.now(),
+  return {
+    provider: usingOrbitFlare ? "OrbitFlare Mainnet" : "Public Mainnet RPC",
+    orbitflareOk: mainnet.orbitflareOk,
+    slot: mainnet.slot,
+    feedLatencyMs: mainnet.feedLatencyMs,
+    markets: {
+      SOL: mainnet.solPriceUsd,
+      BTC: mainnet.btcPriceUsd,
+      ETH: mainnet.ethPriceUsd,
     },
-    {
-      headers: {
-        "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
-      },
-    }
-  );
+    driftFunding: mainnet.driftFunding,
+    devnetPool,
+    devnetPools,
+    polymarketRef: {
+      probYes: polymarketRef.probYes,
+      title: polymarketRef.title,
+      live: polymarketRef.live,
+    },
+    policyGuardianProgramId: "EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc",
+    pmAmmProgramId: "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV",
+    driftProgramId: "dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH",
+    timestamp: Date.now(),
+  };
 }

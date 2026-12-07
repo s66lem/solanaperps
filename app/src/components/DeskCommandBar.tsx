@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useMemo, useState } from "react";
 
 export interface InspectedDevnetWallet {
   owner: string;
@@ -34,15 +34,16 @@ interface DeskCommandBarProps {
   inspectedWallet: InspectedDevnetWallet | null;
   displayProb: number;
   polymarketRef?: { probYes: number; title: string; live: boolean };
+  isMac?: boolean;
 }
 
 const QUICK_COMMANDS = [
-  { label: "Import Live Mainnet Drift Trader", cmd: "mainnet 2zgfKhpLV1YbBC9mRjwvduWnJ271aKamttc6xQgYcZkJ" },
-  { label: "Open 87.5-Day Real OHLCV Backtest", cmd: "backtest" },
-  { label: "Open V3 Spread 2-Leg Exit", cmd: "spread" },
-  { label: "Open 3-Step Gaussian Ladder", cmd: "ladder" },
-  { label: "Enable 2-Pool Gaussian Copula", cmd: "copula" },
-  { label: "Inspect Live Devnet PDAs (7)", cmd: "inspect 93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu" },
+  { label: "Import Mainnet Drift wallet", cmd: "mainnet 2zgfKhpLV1YbBC9mRjwvduWnJ271aKamttc6xQgYcZkJ" },
+  { label: "Open spot-candle backtest", cmd: "backtest" },
+  { label: "Open 2-leg spread ticket", cmd: "spread" },
+  { label: "Open 3-step ladder", cmd: "ladder" },
+  { label: "Run on-chain safety tests", cmd: "tests" },
+  { label: "Inspect Devnet policies", cmd: "inspect 93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu" },
 ];
 
 export function DeskCommandBar({
@@ -54,8 +55,10 @@ export function DeskCommandBar({
   inspectedWallet,
   displayProb,
   polymarketRef,
+  isMac = false,
 }: DeskCommandBarProps) {
-  const [liveTraders, setLiveTraders] = React.useState<
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [liveTraders, setLiveTraders] = useState<
     Array<{
       authority: string;
       accountName: string;
@@ -64,20 +67,35 @@ export function DeskCommandBar({
       totalNotionalUsd: number;
     }>
   >([]);
+  const [loadingTraders, setLoadingTraders] = useState(false);
 
-  React.useEffect(() => {
-    if (!open || liveTraders.length > 0) return;
-    let active = true;
-    fetch("/api/drift-mainnet?discover=1")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active && Array.isArray(d?.traders)) setLiveTraders(d.traders.slice(0, 4));
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [open, liveTraders.length]);
+  const filteredCommands = useMemo(() => {
+    const q = cmdInput.trim().toLowerCase();
+    if (!q) return QUICK_COMMANDS;
+    return QUICK_COMMANDS.filter(
+      (c) => c.label.toLowerCase().includes(q) || c.cmd.toLowerCase().includes(q)
+    );
+  }, [cmdInput]);
+
+  useEffect(() => {
+    setSelectedIdx(0);
+  }, [cmdInput, open]);
+
+  async function discoverTraders() {
+    if (loadingTraders) return;
+    setLoadingTraders(true);
+    try {
+      const res = await fetch("/api/drift-mainnet?discover=1");
+      if (res.ok) {
+        const d = await res.json();
+        if (Array.isArray(d?.traders)) setLiveTraders(d.traders.slice(0, 4));
+      }
+    } catch {
+      // non-fatal
+    } finally {
+      setLoadingTraders(false);
+    }
+  }
 
   if (!open) return null;
 
@@ -95,17 +113,38 @@ export function DeskCommandBar({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            onRunCommand(cmdInput);
+            const raw = cmdInput.trim();
+            const verb = raw.toLowerCase().split(/\s+/)[0] || "";
+            const explicitVerbs = new Set(["arm", "mainnet", "inspect", "revoke", "blink", "sol", "btc", "eth", "replay", "thin", "spoof", "ladder", "spread", "backtest", "tests", "bpf", "copula"]);
+            if (raw && explicitVerbs.has(verb)) {
+              onRunCommand(raw);
+            } else if (filteredCommands[selectedIdx]) {
+              onRunCommand(filteredCommands[selectedIdx].cmd);
+            } else if (raw) {
+              onRunCommand(raw);
+            }
           }}
           className="flex items-center gap-2 px-3.5 py-2.5 border-b border-[#1E232D]"
         >
-          <span className="font-mono-num text-[11px] text-[#0ECB81]">⌘K</span>
+          <span className="font-mono-num text-[11px] text-[#0ECB81]">{isMac ? "⌘K" : "Ctrl K"}</span>
           <input
             autoFocus
             type="text"
             value={cmdInput}
             onChange={(e) => onCmdInputChange(e.target.value)}
-            placeholder="arm sol 70 4.5  ·  ladder  ·  copula  ·  inspect <pubkey>  ·  revoke"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" && filteredCommands.length > 0) {
+                e.preventDefault();
+                setSelectedIdx((i) => (i + 1) % filteredCommands.length);
+              } else if (e.key === "ArrowUp" && filteredCommands.length > 0) {
+                e.preventDefault();
+                setSelectedIdx((i) => (i - 1 + filteredCommands.length) % filteredCommands.length);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                onClose();
+              }
+            }}
+            placeholder="arm sol 70 4.5  ·  mainnet <wallet>  ·  inspect <pubkey>  ·  revoke all"
             className="flex-1 bg-transparent text-[13px] font-mono-num text-[#EAECEF] placeholder:text-[#5E6673] focus:outline-none"
           />
           <button
@@ -117,28 +156,40 @@ export function DeskCommandBar({
         </form>
 
         <div className="p-3 space-y-2.5 text-[11.5px] font-mono-num">
-          <div className="grid grid-cols-2 gap-1.5">
-            {QUICK_COMMANDS.map((q) => (
+          <div className="flex flex-col gap-1">
+            {filteredCommands.map((q, idx) => (
               <button
                 key={q.label}
                 type="button"
+                onMouseEnter={() => setSelectedIdx(idx)}
                 onClick={() => {
                   onCmdInputChange(q.cmd);
                   onRunCommand(q.cmd);
                 }}
-                className="text-left px-2.5 py-1.5 rounded-[5px] bg-[#141821] border border-[#1E2533] hover:border-[#3E485C] text-[#C6CDD8] hover:text-[#EAECEF] cursor-pointer"
+                className={`text-left px-2.5 py-1.5 rounded-[5px] border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                  idx === selectedIdx
+                    ? "bg-[#1A202B] border-[#0ECB81]/60 text-[#EAECEF]"
+                    : "bg-[#141821] border-[#1E2533] hover:border-[#3E485C] text-[#C6CDD8]"
+                }`}
               >
-                {q.label}
+                <span className="font-sans">{q.label}</span>
+                <span className="text-[10px] text-[#5E6673] truncate max-w-[180px]">{q.cmd.split(" ")[0]}</span>
               </button>
             ))}
           </div>
 
-          {liveTraders.length > 0 && (
-            <div className="p-2 rounded-[5px] bg-[#0B0D11] border border-[#1B2330] space-y-1.5">
-              <div className="flex items-center justify-between text-[10px] text-[#687282]">
-                <span className="text-[#0ECB81]">Live Mainnet Drift Traders (OrbitFlare Radar)</span>
-                <span>Click to import</span>
-              </div>
+          <div className="p-2 rounded-[5px] bg-[#0B0D11] border border-[#1B2330] space-y-1.5">
+            <div className="flex items-center justify-between text-[10.5px] text-[#687282]">
+              <span className="text-[#9EA7B5]">Active Mainnet Drift wallets</span>
+              <button
+                type="button"
+                onClick={discoverTraders}
+                className="text-[#0ECB81] hover:underline cursor-pointer"
+              >
+                {loadingTraders ? "Scanning…" : liveTraders.length > 0 ? "Refresh" : "Scan recent fills"}
+              </button>
+            </div>
+            {liveTraders.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {liveTraders.map((t) => (
                   <button
@@ -151,31 +202,35 @@ export function DeskCommandBar({
                     }}
                     className="px-2 py-1 rounded bg-[#141821] border border-[#232B3A] hover:border-[#0ECB81] text-[10.5px] text-[#EAECEF] cursor-pointer"
                   >
-                    {t.authority.slice(0, 6)}… · {t.topSymbol} · ${Math.round(t.totalNotionalUsd).toLocaleString()} ({t.activePositions})
+                    {t.authority.slice(0, 6)}… · {t.topSymbol} · ${Math.round(t.totalNotionalUsd).toLocaleString()}
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="text-[10.5px] text-[#5E6673]">
+                Paste any Drift Mainnet wallet with <code className="text-[#9EA7B5]">mainnet &lt;address&gt;</code> or scan recent fills.
+              </div>
+            )}
+          </div>
 
           {inspectedWallet && (
             <div className="p-2.5 rounded-[5px] bg-[#0B0D11] border border-[#232936] space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-[#EAECEF]">
-                  Devnet Wallet {inspectedWallet.owner.slice(0, 6)}…{inspectedWallet.owner.slice(-4)}
+                  Devnet {inspectedWallet.owner.slice(0, 6)}…{inspectedWallet.owner.slice(-4)}
                 </span>
                 <span className={inspectedWallet.delegateBound ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                  {inspectedWallet.activePoliciesCount} PDAs · Delegate {inspectedWallet.delegateBound ? "Bound" : "Unbound"}
+                  {inspectedWallet.activePoliciesCount} policies · Delegate {inspectedWallet.delegateBound ? "bound" : "unbound"}
                 </span>
               </div>
               <div className="max-h-36 overflow-y-auto space-y-1">
                 {inspectedWallet.policies.map((p) => (
                   <div key={p.pubkey} className="flex items-center justify-between text-[10.5px] text-[#848E9C]">
                     <span>
-                      {p.isSpread ? "SP" : `T${p.trancheId}`} ({p.pubkey.slice(0, 6)}…) ≥{p.triggerProbPct}% · -{p.maxReduceBase} SOL
+                      {p.isSpread ? "Spread" : `T${p.trancheId}`} ({p.pubkey.slice(0, 6)}…) ≥{p.triggerProbPct}% · -{p.maxReduceBase} SOL
                     </span>
                     <span className={p.isSpread ? "text-[#F0B90B]" : "text-[#60A5FA]"}>
-                      {p.isSpread ? "Spread 2-Leg" : p.isCopula ? "Copula 2×" : "Single"}
+                      {p.isSpread ? "2-leg spread" : p.isCopula ? "2-pool copula" : "Single"}
                       {p.permissionless ? ` · ${p.crankBountySol ?? 0}◎` : ""}
                     </span>
                   </div>
@@ -183,7 +238,7 @@ export function DeskCommandBar({
               </div>
               {inspectedWallet.perpPositions && inspectedWallet.perpPositions.length > 0 && (
                 <div className="pt-1 border-t border-[#181C25] text-[10.5px] text-[#0ECB81]">
-                  Live Drift Positions:{" "}
+                  Drift positions:{" "}
                   {inspectedWallet.perpPositions
                     .map((pos) => `${pos.side} ${Math.abs(pos.baseAssetAmount)} ${pos.symbol}`)
                     .join(" · ")}
@@ -194,9 +249,9 @@ export function DeskCommandBar({
 
           {polymarketRef && (
             <div className="pt-2 border-t border-[#1A1F29] flex items-center justify-between text-[10.5px] text-[#687282]">
-              <span>Cross-Venue Basis (PREDICT vs Polymarket)</span>
+              <span>Devnet pool vs Polymarket ({polymarketRef.title})</span>
               <span className="text-[#EAECEF]">
-                PREDICT {(displayProb * 100).toFixed(1)}% vs Poly {(polymarketRef.probYes * 100).toFixed(1)}% (
+                {(displayProb * 100).toFixed(1)}% vs {(polymarketRef.probYes * 100).toFixed(1)}% (
                 {basisBps >= 0 ? "+" : ""}
                 {basisBps} bps)
               </span>
@@ -204,8 +259,8 @@ export function DeskCommandBar({
           )}
 
           <div className="pt-1.5 border-t border-[#181C25] flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#5E6673]">
-            <span>Hotkeys: [1/2/3] Mkt · [S] Safe · [L] Ladder · [X] Spread · [C] Copula · [B] Backtest · [V] Live BPF · [D] Devnet</span>
-            <span>[Esc] Close</span>
+            <span>↑/↓ select · Enter run · ? all shortcuts</span>
+            <span>Esc close</span>
           </div>
         </div>
       </div>

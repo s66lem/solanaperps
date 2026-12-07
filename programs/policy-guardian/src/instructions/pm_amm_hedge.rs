@@ -8,7 +8,7 @@ use crate::constants::{
 };
 use crate::errors::PolicyGuardianError;
 use crate::pm_amm::{
-    gaussian_bivariate_cdf, parse_pm_amm_pool, parse_token_account_amount,
+    gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool, parse_token_account_amount,
 };
 use crate::state::{PmAmmHedgeExecuted, ProtectionPolicy, TriggerDirection};
 
@@ -272,7 +272,13 @@ pub fn execute_hedge_handler<'info>(
             sec_quote.executable_depth_usdg >= policy.secondary_min_depth_usdg,
             PolicyGuardianError::InsufficientExecutableDepth
         );
-        let joint_fp = gaussian_bivariate_cdf(pm_quote.z_score, sec_quote.z_score, policy.copula_corr_bps)?;
+        let joint_fp = gaussian_bivariate_cdf_with_marginals(
+            pm_quote.z_score,
+            sec_quote.z_score,
+            pm_quote.cdf_fp,
+            sec_quote.cdf_fp,
+            policy.copula_corr_bps,
+        )?;
         effective_prob_bps = ((joint_fp
             .checked_mul(BPS_DENOMINATOR as u128)
             .ok_or(PolicyGuardianError::MathOverflow)?)

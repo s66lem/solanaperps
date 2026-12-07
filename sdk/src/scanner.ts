@@ -51,7 +51,15 @@ export async function discoverSleeves(
   connection: Connection,
   programId: PublicKey = POLICY_GUARDIAN_PROGRAM_ID
 ): Promise<DiscoveredSleeve[]> {
-  const accounts = await connection.getProgramAccounts(programId);
+  const [policyAccounts, spreadAccounts] = await Promise.all([
+    connection.getProgramAccounts(programId, {
+      filters: [{ memcmp: { offset: 0, bytes: "UE5PcJQ6Zn5" } }],
+    }),
+    connection.getProgramAccounts(programId, {
+      filters: [{ memcmp: { offset: 0, bytes: "AQo5grCLpRb" } }],
+    }),
+  ]);
+  const accounts = [...policyAccounts, ...spreadAccounts];
   const out: DiscoveredSleeve[] = [];
 
   for (const { pubkey, account } of accounts) {

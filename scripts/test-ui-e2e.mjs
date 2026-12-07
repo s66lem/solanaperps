@@ -120,9 +120,17 @@ async function main() {
 
     const body1 = await evalText("document.body.innerText");
     assert("Hydrated terminal with zero NaN tokens", !body1.includes("NaN"), "0 NaN in DOM");
-    assert("Live OrbitFlare Mainnet slot rendered", /OrbitFlare\s+Mainnet/i.test(body1) && /#\d{3},\d{3}/.test(body1));
-    assert("Live Drift 1h Funding Rate rendered", /Drift 1h Fund/i.test(body1));
-    assert("Dynamic Margin Health rendered (replaces static 62%)", !/\n62%\n/.test(body1));
+    assert("Demo Equity clearly labeled (no fake $52k book)", /Demo Equity/i.test(body1) && !body1.includes("$52,"));
+    assert("Live 1h Funding Rate with APR label rendered", /1h Funding/i.test(body1) && /APR\)/.test(body1));
+    assert("Dynamic Margin Health rendered", /Margin\s+Health/i.test(body1) && !/\n98%\n/.test(body1));
+
+    // Verify '?' keyboard shortcut modal opens and Esc closes cleanly
+    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', shiftKey: true, bubbles: true }));");
+    await sleep(250);
+    const bodyHelp = await evalText("document.body.innerText");
+    assert("Keyboard shortcuts modal (?) opens with full map", bodyHelp.includes("Keyboard shortcuts") && bodyHelp.includes("Nudge trigger threshold"));
+    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));");
+    await sleep(200);
 
     if (CAPTURE) {
       const s1 = await send("Page.captureScreenshot", { format: "png" });
@@ -130,82 +138,80 @@ async function main() {
       fs.writeFileSync("app/public/og-preview.png", Buffer.from(s1.data, "base64"));
     }
 
-    // Open Live BPF Console & click "Run All 8 Live"
-    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', bubbles: true }));");
-    await sleep(400);
+    // Open Safety Tests via Shift+5 (%) & click "Run all"
+    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: '%', shiftKey: true, bubbles: true }));");
+    await sleep(450);
     await evalText(
-      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').includes('Run All 8 Live')); if (b) b.click(); })()"
+      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').trim() === 'Run all'); if (b) b.click(); })()"
     );
     let bpfDone = false;
     for (let i = 0; i < 30; i++) {
       await sleep(500);
       const t = await evalText("document.body.innerText");
-      if (t.includes("8/8 Verified Live")) {
+      if (t.includes("8/8 passed")) {
         bpfDone = true;
         break;
       }
     }
     const bodyBpf = await evalText("document.body.innerText");
-    assert("Zero-Wallet Live BPF Suite passes 8/8 on public Devnet", bpfDone, "8/8 Verified Live");
-    assert("Live V4 Dual-Protocol CPI BuyOutcomeTokens log visible", bodyBpf.includes("BuyOutcomeTokens") && bodyBpf.includes("ON-CHAIN PASS"));
+    assert("On-chain safety tests pass 8/8 on public Devnet", bpfDone, "8/8 passed");
+    assert("Live pm-AMM CPI BuyOutcomeTokens log visible", bodyBpf.includes("BuyOutcomeTokens") && bodyBpf.includes("Passed"));
     if (CAPTURE) {
       const s2 = await send("Page.captureScreenshot", { format: "png" });
       fs.writeFileSync("assets/screenshots/live-bpf-console.png", Buffer.from(s2.data, "base64"));
     }
 
-    // Open Real 87.5d Backtest
-    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));");
+    // Open Backtest via Shift+3 (#)
+    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: '#', shiftKey: true, bubbles: true }));");
     await sleep(2800);
     const bodyBt = await evalText("document.body.innerText");
-    assert("Real 87.5-Day Historical OHLCV Backtest renders 350 bars", bodyBt.includes("350") && bodyBt.includes("Taper ($"));
+    assert("Spot-candle Backtest renders equity curve & caveat", bodyBt.includes("Spot-candle backtest") && bodyBt.includes("Taper ($") && bodyBt.includes("Coinbase 6H spot candles"));
     if (CAPTURE) {
       const s3 = await send("Page.captureScreenshot", { format: "png" });
       fs.writeFileSync("assets/screenshots/real-87d-backtest.png", Buffer.from(s3.data, "base64"));
     }
 
-    // Open Payoff & Depth -> check Shock Matrix
-    await evalText(
-      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').includes('Payoff & Depth')); if (b) b.click(); })()"
-    );
-    await sleep(600);
-    const bodyDepth = await evalText("document.body.innerText");
+    // Open Payoff & Depth via Shift+2 (@) and wait for lazy chunk hydration
+    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: '@', shiftKey: true, bubbles: true }));");
+    let bodyDepth = "";
+    for (let i = 0; i < 12; i++) {
+      await sleep(250);
+      bodyDepth = await evalText("document.body.innerText");
+      if (/Adverse shock matrix/i.test(bodyDepth) && /vs CPMM/i.test(bodyDepth)) break;
+    }
     assert(
       "Payoff & Depth renders Adverse Shock Matrix & Spoof Cost",
-      /Adverse Shock Matrix/i.test(bodyDepth) && /vs CPMM/i.test(bodyDepth)
+      /Adverse shock matrix/i.test(bodyDepth) && /vs CPMM/i.test(bodyDepth)
     );
 
-    // Return to Positions & click Import Mainnet Drift
-    await evalText(
-      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').includes('Positions (')); if (b) b.click(); })()"
-    );
+    // Return to Positions via Shift+1 (!) & click Import Drift
+    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: '!', shiftKey: true, bubbles: true }));");
     await sleep(400);
     await evalText(
-      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').includes('Import Mainnet Drift')); if (b) b.click(); })()"
+      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').includes('Import Drift')); if (b) b.click(); })()"
     );
     let importedOk = false;
     let bodyAfterImport = "";
     for (let i = 0; i < 16; i++) {
       await sleep(400);
       bodyAfterImport = await evalText("document.body.innerText");
-      if (bodyAfterImport.includes("Loaded LIVE Mainnet Drift v2 trader")) {
+      if (bodyAfterImport.includes("Mainnet Equity")) {
         importedOk = true;
         break;
       }
     }
     assert("1-Click Live Mainnet Drift v2 Portfolio Import succeeds", importedOk);
     assert(
-      "Equity syncs to live Mainnet Drift trader (replaces $52k demo equity)",
-      !bodyAfterImport.includes("Equity $52,") && bodyAfterImport.includes("× Demo")
+      "Equity syncs to live Mainnet Drift trader with Reset demo button",
+      bodyAfterImport.includes("Mainnet Equity") && bodyAfterImport.includes("Reset demo")
     );
 
-    // Click Hedge tab in right ticket & verify live Delegate PDA USDG balance + Reclaim YES button
-    await evalText(
-      "(() => { const b = Array.from(document.querySelectorAll('button')).find(x => (x.textContent||'').trim() === 'Hedge'); if (b) b.click(); })()"
-    );
+    // Switch to Hedge tab via 'h' shortcut & verify Delegate PDA balance + Reclaim YES
+    await evalText("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));");
     await sleep(400);
     const bodyHedge = await evalText("document.body.innerText");
     assert(
-      "Hedge tab displays live Delegate PDA USDG balance & 1-click Reclaim YES",
+      "Hedge tab (hotkey H) displays Delegate PDA balance & Reclaim YES",
       bodyHedge.includes("Delegate PDA:") && bodyHedge.includes("Reclaim YES")
     );
     assert("Zero uncaught browser runtime exceptions", exceptions.length === 0, exceptions.join("; "));

@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::constants::{BPS_DENOMINATOR, PM_AMM_PROGRAM_ID, PM_AMM_SCALE, POLICY_SEED};
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{gaussian_bivariate_cdf, parse_pm_amm_pool, parse_token_account_amount};
+use crate::pm_amm::{gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool, parse_token_account_amount};
 use crate::state::{PolicyArmed, ProtectionPolicy, TriggerDirection};
 
 /// Two-phase anti-flash-loan arming instruction (Audit H1).
@@ -158,8 +158,13 @@ pub fn handler<'info>(ctx: Context<'_, '_, '_, 'info, ArmProtection<'info>>) -> 
             PolicyGuardianError::InsufficientExecutableDepth
         );
 
-        let joint_fp =
-            gaussian_bivariate_cdf(pm_quote.z_score, sec_quote.z_score, policy.copula_corr_bps)?;
+        let joint_fp = gaussian_bivariate_cdf_with_marginals(
+            pm_quote.z_score,
+            sec_quote.z_score,
+            pm_quote.cdf_fp,
+            sec_quote.cdf_fp,
+            policy.copula_corr_bps,
+        )?;
         ((joint_fp
             .checked_mul(BPS_DENOMINATOR as u128)
             .ok_or(PolicyGuardianError::MathOverflow)?)

@@ -19,6 +19,7 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
+const inflight = new Map<string, Promise<CacheEntry | null>>();
 
 // Canonical Solana Mainnet DEX USDC pools (Orca Whirlpools for SOL & cbBTC, Solana DEX for WETH)
 const SOLANA_POOLS: Record<string, { address: string; label: string }> = {
@@ -132,54 +133,92 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  try {
-    const solCandles = await fetchSolanaDexCandles(safeProduct, tf);
-    if (solCandles && solCandles.length >= 20) {
-      const entry: CacheEntry = {
-        at: Date.now(),
-        sourceLabel: SOLANA_POOLS[safeProduct].label,
-        poolAddress: SOLANA_POOLS[safeProduct].address,
-        candles: solCandles,
-      };
-      cache.set(key, entry);
-      return NextResponse.json(
-        {
-          product: safeProduct,
-          tf,
-          live: true,
-          sourceLabel: entry.sourceLabel,
-          poolAddress: entry.poolAddress,
-          candles: entry.candles,
-        },
-        { headers: cacheHeaders }
-      );
-    }
-  } catch {
-    // Fall through to spot index backup
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = (async (): Promise<CacheEntry | null> => {
+      // Resolve on the first valid series: start Solana DEX immediately and hedge with Coinbase after 900ms
+      const dexPromise = fetchSolanaDexCandles(safeProduct, tf)
+        .then((candles) =>
+          candles && candles.length >= 20
+            ? ({
+                at: Date.now(),
+                sourceLabel: SOLANA_POOLS[safeProduct].label,
+                poolAddress: SOLANA_POOLS[safeProduct].address,
+                candles,
+              } as CacheEntry)
+            : null
+        )
+        .catch(() => null);
+
+      const result = await new Promise<CacheEntry | null>((resolve) => {
+        let settled = false;
+        let dexDone = false;
+        let cbDone = false;
+        let cbStarted = false;
+
+        const finish = (entry: CacheEntry | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hedgeTimer);
+          resolve(entry);
+        };
+
+        const startCb = () => {
+          if (cbStarted || settled) return;
+          cbStarted = true;
+          fetchCoinbaseCandles(safeProduct, tf)
+            .then((candles) => {
+              cbDone = true;
+              if (candles && candles.length >= 20) {
+                finish({ at: Date.now(), sourceLabel: "Coinbase Spot", candles });
+              } else if (dexDone) {
+                finish(null);
+              }
+            })
+            .catch(() => {
+              cbDone = true;
+              if (dexDone) finish(null);
+            });
+        };
+
+        const hedgeTimer = setTimeout(startCb, 900);
+
+        dexPromise.then((res) => {
+          dexDone = true;
+          if (res) {
+            finish(res);
+          } else if (cbDone) {
+            finish(null);
+          } else {
+            startCb();
+          }
+        });
+      });
+
+      if (result) {
+        cache.set(key, result);
+        return result;
+      }
+      return null;
+    })().finally(() => {
+      inflight.delete(key);
+    });
+    inflight.set(key, pending);
   }
 
-  try {
-    const cbCandles = await fetchCoinbaseCandles(safeProduct, tf);
-    if (cbCandles && cbCandles.length >= 20) {
-      const entry: CacheEntry = {
-        at: Date.now(),
-        sourceLabel: "Coinbase Spot",
-        candles: cbCandles,
-      };
-      cache.set(key, entry);
-      return NextResponse.json(
-        {
-          product: safeProduct,
-          tf,
-          live: true,
-          sourceLabel: entry.sourceLabel,
-          candles: entry.candles,
-        },
-        { headers: cacheHeaders }
-      );
-    }
-  } catch {
-    // Return stale cache if available
+  const fresh = await pending;
+  if (fresh) {
+    return NextResponse.json(
+      {
+        product: safeProduct,
+        tf,
+        live: true,
+        sourceLabel: fresh.sourceLabel,
+        poolAddress: fresh.poolAddress,
+        candles: fresh.candles,
+      },
+      { headers: cacheHeaders }
+    );
   }
 
   if (hit) {

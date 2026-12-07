@@ -49,13 +49,12 @@ export function SpreadTicketPanel({
     <div className="space-y-2.5 text-[12px]">
       <div className="p-2 rounded-[4px] bg-[#141821] border border-[#232936] space-y-1.5">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="text-[#EAECEF] font-medium">V3 Atomic 2-Leg Ratio-Locked Exit</span>
+          <span className="text-[#EAECEF] font-medium">Atomic 2-leg spread exit</span>
           <span className="font-mono-num text-[#F0B90B]">SOL / ETH</span>
         </div>
         <p className="text-[11px] text-[#848E9C] leading-snug">
           Cuts both legs in 1 tx. If partial fill imbalance exceeds{" "}
-          <span className="font-mono-num text-[#EAECEF]">${maxDeltaDriftUsd}</span>, Solana reverts{" "}
-          <span className="text-[#F6465D]">both legs atomically</span> (`Error 6035`).
+          <span className="font-mono-num text-[#EAECEF]">${maxDeltaDriftUsd}</span>, both legs revert atomically.
         </p>
       </div>
 
@@ -153,7 +152,7 @@ export function SpreadTicketPanel({
           }}
           className="h-8 rounded-[4px] bg-[#171C26] border border-[#2B3345] hover:border-[#F6465D] text-[11px] font-mono-num text-[#EAECEF] cursor-pointer"
         >
-          {simPartialB ? "Reset 100% Fill" : "Test 20% Fill (6035)"}
+          {simPartialB ? "Reset 100% fill" : "Test partial-fill revert"}
         </button>
 
         <button

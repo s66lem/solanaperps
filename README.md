@@ -2,31 +2,44 @@
 
 [![Taper CI & Live Devnet Verifier](https://github.com/s66lem/solanaperps/actions/workflows/ci.yml/badge.svg)](https://github.com/s66lem/solanaperps/actions/workflows/ci.yml)
 
-Non-custodial Solana perpetual-futures risk sleeve bridging **Drift Protocol v2**, **PREDICT Spark `pm-AMM`** (`EwanSpark/pmAMM`), and **OrbitFlare WebSockets**. Taper narrows leveraged perp exposure smoothly along live Gaussian prediction-market depth before binary event cascades hit.
+**When prediction-market odds and executable pool depth both clear, Taper reduces your Drift perpetual position automatically.** Funds stay in your Drift subaccount, the delegate PDA can never add size or flip direction, and you can revoke authority in one transaction.
 
-![Taper Terminal — Drift v2 Live Portfolio, 2-Pool Gaussian Copula, V3 Spread Exit, V4 pm-AMM Auto-Hedge CPI & 87.5d Real Backtest](assets/screenshots/terminal-hero.png)
+Built on Solana for **Drift Protocol v2**, **PREDICT Spark `pm-AMM`** (`EwanSpark/pmAMM`), and **OrbitFlare RPC**.
+
+![Taper Terminal — Event-Aware Drift Perp Risk Sleeve](assets/screenshots/terminal-hero.png)
+
+### What Is Proven Live on Solana Devnet vs. Local Validator
+
+- **Live on public Solana Devnet (`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`):** Non-custodial Drift delegate binding, on-chain 128-bit Gaussian $\Phi(z)$ / depth gate $V(P) = L_{\text{eff}}\,\phi(z)$, 2-pool Gaussian copula $\Phi_2(z_1, z_2; \rho)$, dual-protocol CPI into live `EwanSpark/pmAMM` ([`3ZFHTPu3…mvecCA`](https://explorer.solana.com/tx/3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA?cluster=devnet): `+68.86 YES`, `+0.005 SOL` searcher bounty paid), 1-tx revoke with rent return, and **11/11 on-chain attack rejections** (`pnpm verify`: 51/51 passing).
+- **Drift reduce-only IOC fill (`+5.0 → +3.0 SOL`):** Verified on a pinned `solana-test-validator` running unmodified production `drift.so` + `pm_amm.so` + `policy_guardian.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing) because Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) halted on `2026-11-08`.
+- **Zero-wallet judge verification:** Open the **Safety Tests** tab in the app (or run `pnpm verify`) to execute 8 real Devnet `simulateTransaction` proofs—including live `PolicyGuardian → pm-AMM` CPI and 5 attack rejections—with no wallet or Devnet SOL required.
 
 <details>
-<summary>More views: Zero-Wallet Live Devnet sBPFv3 Validator Console, Real 87.5d OHLCV Backtest & Desk Command Bar (⌘K)</summary>
+<summary>More views: On-Chain Safety Tests, Spot-Candle Backtest &amp; Command Palette</summary>
 
-![Zero-Wallet Live Solana Devnet sBPFv3 Validator Console — Real simulateTransaction Logs & CU Telemetry](assets/screenshots/live-bpf-console.png)
+![On-Chain Safety Tests — Live Solana Devnet Simulation Logs](assets/screenshots/live-bpf-console.png)
 
-![Real 87.5-Day Historical OHLCV Cascade Backtest — SOL/BTC/ETH 5x Drift Perp Survival](assets/screenshots/real-87d-backtest.png)
+![Spot-Candle Backtest — SOL/BTC/ETH 5x Leverage Survival](assets/screenshots/real-87d-backtest.png)
 
-![Desk Command Bar (⌘K) — Live Devnet PDA Inspector & OrbitFlare Mainnet Drift Trader Radar](assets/screenshots/cmdk-inspector.png)
+![Command Palette — Live Devnet Policy Inspector &amp; Mainnet Drift Wallet Import](assets/screenshots/cmdk-inspector.png)
 
 </details>
 
+<details>
+<summary>Architecture flow diagram</summary>
+
 ```mermaid
 flowchart LR
-  Trader["Trader Wallet"] -->|"1 Atomic Tx: Delegate + Policy PDA + Optional SOL Bounty"| PG["Policy Guardian V4 (EQZDeUDM...)"]
-  PM["PREDICT Spark pm-AMM Pools (Primary + Optional 2nd Pool)"] -->|"On-Chain 128-bit Phi(z), V(P), Phi_2(z1,z2;rho)"| PG
+  Trader["Trader Wallet"] -->|"1 Atomic Tx: Delegate + Policy PDA + Optional SOL Bounty"| PG["Policy Guardian (EQZDeUDM...)"]
+  PM["PREDICT Spark pm-AMM Pools"] -->|"On-Chain 128-bit Phi(z), V(P), Phi_2(z1,z2;rho)"| PG
   Searcher["Owner / Keeper / Permissionless Searcher"] -->|"Phase 1: arm_protection (+4..+154 slot window)"| PG
-  Searcher -->|"Phase 2: execute_protection / execute_pm_amm_auto_hedge (collects SOL bounty)"| PG
-  PG -->|"PDA-Signed CPI: Drift reduce_only IOC + cancel_orders"| Drift["Drift Protocol v2 User Subaccount"]
+  Searcher -->|"Phase 2: execute_protection / execute_pm_amm_auto_hedge"| PG
+  PG -->|"PDA-Signed CPI: Drift reduce_only IOC + cancel_orders"| Drift["Drift Protocol v2 Subaccount"]
   PG -->|"PDA-Signed Dual CPI: buy_outcome_tokens + swap (NO->YES)"| PM
   Drift -->|"Post-CPI Exposure Drop & Min-Fill Assertion"| PG
 ```
+
+</details>
 
 ## Core Mechanism
 
@@ -97,8 +110,8 @@ Observed directly from confirmed Solana Devnet transaction logs on `EQZDeUDMPQKP
 
 > **Note on Devnet Perp Fill:** Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) is currently stale (last updated `2026-11-08`), so end-to-end delegated IOC reduce-only fills (`+5.0 → +3.0 SOL`) + replay rejection are verified on a pinned `solana-test-validator` running the real Devnet `EwanSpark/pmAMM` binary (`scripts/e2e-real-pmamm.ts`, 9/9 passing) and the unmodified production `policy_guardian.so` + real `drift.so` + real `pm_amm.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing).
 
-### Real Historical 87.5-Day OHLCV Cascade Backtest (`pnpm backtest`)
-Zero hardcoded numbers — `pnpm backtest` (and the terminal's live `Backtest (87d Real)` tab via `/api/backtest`) fetches **350 real 6-hour historical candles (87.5 days, `2026-09-10..2026-12-06`)** live from Coinbase Exchange across `SOL-USD` (`-39.3%`), `BTC-USD` (`-40.3%`), and `ETH-USD` (`-41.7%`), running a bar-by-bar 5× Drift perp simulation (`$10,000` starting equity per asset) combining Leaf-Drop cuts, V2 Re-Entry Lockout hysteresis, and PREDICT `pm-AMM` crash hedges:
+### Spot-Candle Backtest (`pnpm backtest`)
+`pnpm backtest` (and the terminal's **Backtest** tab via `/api/backtest`) fetches 350 6-hour candles (`2026-09-10..2026-12-06`) from Coinbase Exchange across `SOL-USD`, `BTC-USD`, and `ETH-USD`, simulating a 5× leveraged long (`$10,000` starting equity per asset). *Caveat: simulated on historical spot candles with hedge priced at model `pm-AMM` depth, not historical PREDICT fills or live Drift funding.*
 
 | Asset | 87.5d Real Spot Move | Unprotected 5× Drift | Traditional `-6%` Stop | **Taper Leaf-Drop + Lockout + pm-AMM** | Thin-Book Spikes Blocked (`6028`) |
 | --- | ---: | ---: | ---: | ---: | ---: |

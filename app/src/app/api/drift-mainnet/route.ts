@@ -198,6 +198,17 @@ export async function GET(req: NextRequest) {
     };
 
     if (searchParams.get("discover") === "1") {
+      if (discoverCache && Date.now() - discoverCache.at < 90_000) {
+        return NextResponse.json(
+          {
+            cluster: "mainnet-beta",
+            source: usingOrbitFlare ? "OrbitFlare Mainnet RPC (Drift v2 Live)" : "Solana Mainnet RPC",
+            traders: discoverCache.traders,
+            fetchedAt: discoverCache.at,
+          },
+          { headers: cacheHeaders }
+        );
+      }
       const conn = new Connection(rpcUrl, "confirmed");
       const [solMkt, btcMkt, ethMkt] = await conn.getMultipleAccountsInfo([
         PublicKey.findProgramAddressSync([Buffer.from("perp_market"), Buffer.from([0, 0])], DRIFT_PROGRAM_ID)[0],

@@ -44,6 +44,8 @@ pub struct PmAmmQuoteSnapshot {
     pub liq_ratio_bps: u16,
     /// Raw Gaussian z-score z = (y - x) / L_eff = Phi^-1(P) (scaled by 1e12) for Copula triggers
     pub z_score: i128,
+    /// Full-precision CDF Phi(z) (scaled by 1e12) reused by 2-Pool Gaussian Copula evaluation
+    pub cdf_fp: u128,
 }
 
 /// Parse `EwanSpark/pmAMM` `Pool` account from raw bytes.
@@ -186,8 +188,7 @@ impl PmAmmPoolState {
             fp_div_signed(diff, l_eff as i128)?
         };
 
-        let cdf_z = gaussian_cdf(z)?;
-        let pdf_z = gaussian_pdf(z)?;
+        let (cdf_z, pdf_z) = gaussian_cdf_and_pdf(z)?;
 
         let prob_bps = ((cdf_z
             .checked_mul(BPS_DENOMINATOR as u128)
@@ -221,6 +222,7 @@ impl PmAmmPoolState {
             effective_liquidity: l_eff,
             liq_ratio_bps,
             z_score: z,
+            cdf_fp: cdf_z,
         })
     }
 }
@@ -288,13 +290,14 @@ pub fn gaussian_pdf(x: i128) -> Result<u128> {
     fp_mul(INV_SQRT_2PI, exp_val)
 }
 
-/// Standard normal CDF Phi(x) via Abramowitz & Stegun 26.2.17 (error < 7.5e-8).
-pub fn gaussian_cdf(x: i128) -> Result<u128> {
+/// Standard normal CDF Phi(x) and PDF phi(x) together via Abramowitz & Stegun 26.2.17
+/// (error < 7.5e-8). Computes phi(x) once and reuses it for both Phi(x) and pool depth V(P).
+pub fn gaussian_cdf_and_pdf(x: i128) -> Result<(u128, u128)> {
     if x < -MAX_ABS_GAUSSIAN_INPUT {
-        return Ok(0);
+        return Ok((0, 0));
     }
     if x > MAX_ABS_GAUSSIAN_INPUT {
-        return Ok(PM_AMM_SCALE);
+        return Ok((PM_AMM_SCALE, 0));
     }
 
     let is_negative = x < 0;
@@ -320,11 +323,17 @@ pub fn gaussian_cdf(x: i128) -> Result<u128> {
     let tail = fp_mul_signed(phi_x as i128, poly)?;
     let tail_u = if tail < 0 { 0u128 } else { (tail as u128).min(PM_AMM_SCALE) };
 
-    if is_negative {
-        Ok(tail_u)
+    let cdf = if is_negative {
+        tail_u
     } else {
-        Ok(PM_AMM_SCALE.saturating_sub(tail_u))
-    }
+        PM_AMM_SCALE.saturating_sub(tail_u)
+    };
+    Ok((cdf, phi_x))
+}
+
+/// Standard normal CDF Phi(x) via Abramowitz & Stegun 26.2.17 (error < 7.5e-8).
+pub fn gaussian_cdf(x: i128) -> Result<u128> {
+    gaussian_cdf_and_pdf(x).map(|(cdf, _)| cdf)
 }
 
 fn exp_neg(z: u128) -> Result<u128> {
@@ -370,13 +379,24 @@ fn exp_neg(z: u128) -> Result<u128> {
 ///   Phi_2(a, b; rho) = Phi(a)*Phi(b) + integral_0^rho (1 / (2*pi*sqrt(1 - r^2))) * exp(-(a^2 - 2rab + b^2)/(2(1-r^2))) dr
 /// Returns joint probability scaled by PM_AMM_SCALE (1e12).
 pub fn gaussian_bivariate_cdf(z1: i128, z2: i128, rho_bps: i16) -> Result<u128> {
+    let p1 = gaussian_cdf(z1)?;
+    let p2 = gaussian_cdf(z2)?;
+    gaussian_bivariate_cdf_with_marginals(z1, z2, p1, p2, rho_bps)
+}
+
+/// Evaluates Phi_2(z1, z2; rho) reusing precomputed marginal CDFs p1 = Phi(z1), p2 = Phi(z2).
+pub fn gaussian_bivariate_cdf_with_marginals(
+    z1: i128,
+    z2: i128,
+    p1: u128,
+    p2: u128,
+    rho_bps: i16,
+) -> Result<u128> {
     require!(
         rho_bps.abs() <= MAX_COPULA_CORR_BPS,
         PolicyGuardianError::InvalidCopulaCorrelation
     );
 
-    let p1 = gaussian_cdf(z1)?;
-    let p2 = gaussian_cdf(z2)?;
     let indep = fp_mul(p1, p2)?;
     if rho_bps == 0 {
         return Ok(indep);

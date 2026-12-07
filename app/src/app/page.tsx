@@ -28,16 +28,17 @@ import {
   derivePolicyPda,
 } from "@/lib/policyGuardianTx";
 import { CandlePoint, TaperChartSvg } from "@/components/TaperChartSvg";
-import { GaussianCurveSvg } from "@/components/GaussianCurveSvg";
-import { LatencySparklineSvg } from "@/components/LatencySparklineSvg";
-import { DeskCommandBar } from "@/components/DeskCommandBar";
-import { LiveDevnetTable } from "@/components/LiveDevnetTable";
-import { DevnetProofDrawer } from "@/components/DevnetProofDrawer";
-import { SpreadTicketPanel } from "@/components/SpreadTicketPanel";
-import { CascadeBacktestPanel } from "@/components/CascadeBacktestPanel";
-import { ConvexPayoffSvg } from "@/components/ConvexPayoffSvg";
-import { LiveBpfConsole } from "@/components/LiveBpfConsole";
-import { ShockMatrixTable } from "@/components/ShockMatrixTable";
+
+const GaussianCurveSvg = dynamic(() => import("@/components/GaussianCurveSvg").then((m) => m.GaussianCurveSvg), { ssr: false });
+const DeskCommandBar = dynamic(() => import("@/components/DeskCommandBar").then((m) => m.DeskCommandBar), { ssr: false });
+const LiveDevnetTable = dynamic(() => import("@/components/LiveDevnetTable").then((m) => m.LiveDevnetTable), { ssr: false });
+const DevnetProofDrawer = dynamic(() => import("@/components/DevnetProofDrawer").then((m) => m.DevnetProofDrawer), { ssr: false });
+const SpreadTicketPanel = dynamic(() => import("@/components/SpreadTicketPanel").then((m) => m.SpreadTicketPanel), { ssr: false });
+const CascadeBacktestPanel = dynamic(() => import("@/components/CascadeBacktestPanel").then((m) => m.CascadeBacktestPanel), { ssr: false });
+const ConvexPayoffSvg = dynamic(() => import("@/components/ConvexPayoffSvg").then((m) => m.ConvexPayoffSvg), { ssr: false });
+const LiveBpfConsole = dynamic(() => import("@/components/LiveBpfConsole").then((m) => m.LiveBpfConsole), { ssr: false });
+const ShockMatrixTable = dynamic(() => import("@/components/ShockMatrixTable").then((m) => m.ShockMatrixTable), { ssr: false });
+const KeyboardShortcutsModal = dynamic(() => import("@/components/KeyboardShortcutsModal").then((m) => m.KeyboardShortcutsModal), { ssr: false });
 
 const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((m) => m.WalletMultiButton),
@@ -131,11 +132,11 @@ const INITIAL_RULES: StandingRule[] = [
   {
     id: "sol-t0",
     trancheId: 0,
-    trancheLabel: "T1/2",
+    trancheLabel: "Tranche 1",
     market: "SOL-PERP",
     perpMarketIndex: 0,
     side: "Long",
-    baseSize: 12.5,
+    baseSize: 45,
     entryPrice: 60.4,
     liqPrice: 48.2,
     watchingQuestion: "FOMC holds rates steady (May)",
@@ -147,7 +148,7 @@ const INITIAL_RULES: StandingRule[] = [
     effectiveLiquidityUsdg: 1250,
     poolCollateralUsdg: 2500,
     minDepthUsdg: 150,
-    cutBase: 4.5,
+    cutBase: 18,
     maxSlippageBps: 200,
     minArmSlots: 4,
     adverseMovePct: 0.16,
@@ -156,23 +157,23 @@ const INITIAL_RULES: StandingRule[] = [
   {
     id: "sol-t1",
     trancheId: 1,
-    trancheLabel: "T2/2",
+    trancheLabel: "Tranche 2",
     market: "SOL-PERP",
     perpMarketIndex: 0,
     side: "Long",
-    baseSize: 12.5,
+    baseSize: 45,
     entryPrice: 60.4,
     liqPrice: 48.2,
-    watchingQuestion: "SOL ETF decision delayed past Q2",
-    shortEvent: "SOL ETF delayed",
-    pmAmmPoolAddress: "3qb25bZTvBzCWrrtRUJ79M9oiNVtWoeu1jT4KVWJbFym",
-    currentProb: 0.56,
+    watchingQuestion: "US CPI YoY ≥ 3.1%",
+    shortEvent: "CPI ≥ 3.1%",
+    pmAmmPoolAddress: "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4",
+    currentProb: 0.72,
     triggerDirection: "AboveOrEqual",
     triggerProb: 0.75,
-    effectiveLiquidityUsdg: 1100,
-    poolCollateralUsdg: 2500,
+    effectiveLiquidityUsdg: 1250,
+    poolCollateralUsdg: 4700,
     minDepthUsdg: 150,
-    cutBase: 4.0,
+    cutBase: 14,
     maxSlippageBps: 200,
     minArmSlots: 4,
     adverseMovePct: 0.14,
@@ -181,23 +182,23 @@ const INITIAL_RULES: StandingRule[] = [
   {
     id: "btc-t0",
     trancheId: 0,
-    trancheLabel: "Single",
+    trancheLabel: "",
     market: "BTC-PERP",
     perpMarketIndex: 1,
     side: "Short",
-    baseSize: 0.35,
+    baseSize: 0.08,
     entryPrice: 60150,
     liqPrice: 69400,
-    watchingQuestion: "US CPI prints below 2.7% YoY",
-    shortEvent: "CPI < 2.7%",
-    pmAmmPoolAddress: "5frW7fkD6vq5Y2qPZUjTkeSms2CkcgtRHW6SA4WNvWAQ",
-    currentProb: 0.38,
+    watchingQuestion: "FOMC holds rates steady (May)",
+    shortEvent: "FOMC steady (May)",
+    pmAmmPoolAddress: "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
+    currentProb: 0.64,
     triggerDirection: "BelowOrEqual",
-    triggerProb: 0.25,
-    effectiveLiquidityUsdg: 900,
+    triggerProb: 0.35,
+    effectiveLiquidityUsdg: 1250,
     poolCollateralUsdg: 2500,
     minDepthUsdg: 150,
-    cutBase: 0.15,
+    cutBase: 0.04,
     maxSlippageBps: 150,
     minArmSlots: 4,
     adverseMovePct: 0.09,
@@ -210,11 +211,11 @@ const INITIAL_RULES: StandingRule[] = [
     market: "ETH-PERP",
     perpMarketIndex: 2,
     side: "Long",
-    baseSize: 3.0,
+    baseSize: 1.5,
     entryPrice: 1625,
     liqPrice: 1310,
-    watchingQuestion: "US CPI YoY >= 3.1% (Devnet Live Pool)",
-    shortEvent: "CPI >= 3.1% (Live)",
+    watchingQuestion: "US CPI YoY ≥ 3.1%",
+    shortEvent: "CPI ≥ 3.1%",
     pmAmmPoolAddress: "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4",
     currentProb: 0.85,
     triggerDirection: "AboveOrEqual",
@@ -222,7 +223,7 @@ const INITIAL_RULES: StandingRule[] = [
     effectiveLiquidityUsdg: 1250,
     poolCollateralUsdg: 4700,
     minDepthUsdg: 150,
-    cutBase: 1.5,
+    cutBase: 0.75,
     maxSlippageBps: 200,
     minArmSlots: 4,
     adverseMovePct: 0.12,
@@ -235,22 +236,22 @@ const INITIAL_AUDIT_LOG: AuditLogEntry[] = [
   {
     id: "log-1",
     timeLabel: "Devnet",
-    kind: "Armed",
-    summary: "2-Market FOMC × CPI Copula auto-armed (271ms WS)",
-    detail: "141,385 CU unbudgeted (<200k) · tx 2ya7yVN4…qCf",
+    kind: "Filled",
+    summary: "Auto-hedge CPI filled (+68.86 YES · 0.005 SOL bounty paid)",
+    detail: "tx 3ZFHTPu3…mvecCA",
   },
   {
     id: "log-2",
     timeLabel: "Devnet",
     kind: "Blocked",
-    summary: "Thin $600 pool spoof blocked on-chain (Error 6028)",
+    summary: "Thin $600 pool spoof rejected on-chain (Error 6028)",
     detail: "InsufficientExecutableDepth · tx 4QwKByBS…XgLo",
   },
   {
     id: "log-3",
     timeLabel: "Devnet",
     kind: "Armed",
-    summary: "V3 Atomic 2-Leg SpreadPolicy live (SOL/ETH ≤$25 Δ)",
+    summary: "Atomic 2-leg spread armed (SOL / ETH ≤ $25 drift)",
     detail: "PDA 3WajuRAq…Mmu9p · tx 47FvTM83…9XVw",
   },
 ];
@@ -427,6 +428,7 @@ export default function TaperTerminalPage() {
   } | null>(null);
   const [showTxProof, setShowTxProof] = useState<boolean>(false);
   const [devnetState, setDevnetState] = useState<{
+    owner?: string;
     activePoliciesCount: number;
     delegateBound: boolean;
     driftUserPda: string;
@@ -443,6 +445,8 @@ export default function TaperTerminalPage() {
       minDepthUsdg?: number;
       maxReduceBase: number;
       armedSlot?: number;
+      active?: boolean;
+      executed?: boolean;
       permissionless?: boolean;
       crankBountySol?: number;
       cancelRestingOrders?: boolean;
@@ -500,11 +504,16 @@ export default function TaperTerminalPage() {
   // Order ticket state
   const [ticketQuestion, setTicketQuestion] = useState("FOMC holds rates steady (May)");
   const [ticketTriggerPct, setTicketTriggerPct] = useState(70);
-  const [ticketCutBase, setTicketCutBase] = useState(4.5);
+  const [ticketCutBase, setTicketCutBase] = useState(18);
   const [ticketMinDepth, setTicketMinDepth] = useState(150);
   const [ticketSlippagePct, setTicketSlippagePct] = useState(2.0);
   const [hedgeSpendUsdg, setHedgeSpendUsdg] = useState(70);
-  // V3 Atomic 2-Leg Spread Exit state (+SOL-PERP / -ETH-PERP)
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showSummaryDetails, setShowSummaryDetails] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [contractsOpen, setContractsOpen] = useState(false);
+  const [isMac, setIsMac] = useState(false);
+  const [mainnetInput, setMainnetInput] = useState("");
   const [spreadLegASol, setSpreadLegASol] = useState(2.0);
   const [spreadLegBEth, setSpreadLegBEth] = useState(0.085);
   const [spreadMaxDriftUsd, setSpreadMaxDriftUsd] = useState(25);
@@ -516,35 +525,55 @@ export default function TaperTerminalPage() {
   const ownerStr = publicKey?.toBase58() || "93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu";
   const selectedRule = rules.find((r) => r.id === selectedRuleId) || rules[0];
 
-  // Poll live OrbitFlare Mainnet + Devnet pm-AMM telemetry
+  useEffect(() => {
+    setIsMac(typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent));
+  }, []);
+
+  // Visibility-aware, non-overlapping telemetry polling
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     async function poll() {
+      if (!alive) return;
+      if (typeof document !== "undefined" && document.hidden) {
+        timer = setTimeout(poll, 8000);
+        return;
+      }
       try {
         const res = await fetch("/api/telemetry", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!alive) return;
-        setTelemetry((prev) => ({
-          ...prev,
-          ...data,
-          provider: data.provider?.replace(" Mainnet", "") || "OrbitFlare",
-          markets: data.markets || prev.markets,
-          devnetPool: data.devnetPool || prev.devnetPool,
-          devnetPools: data.devnetPools || prev.devnetPools,
-        }));
-        if (typeof data.feedLatencyMs === "number" && data.feedLatencyMs > 0) {
-          setLatencySamples((prev) => [...prev.slice(-29), data.feedLatencyMs + 145]);
+        if (res.ok) {
+          const data = await res.json();
+          if (alive) {
+            setTelemetry((prev) => ({
+              ...prev,
+              ...data,
+              provider: data.provider?.replace(" Mainnet", "") || "OrbitFlare",
+              markets: data.markets || prev.markets,
+              devnetPool: data.devnetPool || prev.devnetPool,
+              devnetPools: data.devnetPools || prev.devnetPools,
+            }));
+            if (typeof data.feedLatencyMs === "number" && data.feedLatencyMs > 0) {
+              setLatencySamples((prev) => [...prev.slice(-29), data.feedLatencyMs + 145]);
+            }
+          }
         }
       } catch {
         // retain last known telemetry
       }
+      if (alive) timer = setTimeout(poll, 8000);
     }
+    const onVisibility = () => {
+      if (!document.hidden && alive) {
+        if (timer) clearTimeout(timer);
+        poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     poll();
-    const id = setInterval(poll, 8000);
     return () => {
       alive = false;
-      clearInterval(id);
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 
@@ -583,40 +612,107 @@ export default function TaperTerminalPage() {
     return () => clearInterval(id);
   }, [timeframe, replayPlaying]);
 
+  async function refreshDevnetState(fresh = false) {
+    try {
+      const qs = new URLSearchParams();
+      if (publicKey) qs.set("owner", publicKey.toBase58());
+      if (fresh) qs.set("fresh", "1");
+      const query = qs.toString() ? `?${qs.toString()}` : "";
+      const r = await fetch(`/api/devnet-state${query}`, { cache: "no-store" });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data && typeof data.activePoliciesCount === "number") {
+        setDevnetState(data);
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
   useEffect(() => {
-    let alive = true;
-    const ownerQuery = publicKey
-      ? `?owner=${encodeURIComponent(publicKey.toBase58())}`
-      : "";
-    fetch(`/api/devnet-state${ownerQuery}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (alive && data && typeof data.activePoliciesCount === "number") {
-          setDevnetState(data);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+    refreshDevnetState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [publicKey]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // Ignore all shortcuts when the wallet-adapter modal is open
+      if (typeof document !== "undefined" && document.querySelector(".wallet-adapter-modal-wrapper")) {
+        return;
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        setShortcutsOpen(false);
+        setContractsOpen(false);
         setCmdOpen((v) => !v);
         return;
       }
-      if (e.key === "Escape" && cmdOpen) {
-        setCmdOpen(false);
+
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        if (!cmdOpen && !shortcutsOpen && !contractsOpen) {
+          e.preventDefault();
+          const form = document.getElementById("order-ticket-form") as HTMLFormElement | null;
+          form?.requestSubmit();
+        }
         return;
       }
-      if (cmdOpen || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === "Escape") {
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
+        if (contractsOpen) {
+          setContractsOpen(false);
+          return;
+        }
+        if (cmdOpen) {
+          setCmdOpen(false);
+          return;
+        }
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT")) {
+          activeEl.blur();
+        }
+        return;
+      }
+
+      if (cmdOpen || shortcutsOpen || contractsOpen || e.metaKey || e.ctrlKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      // Shift+1..5 switches bottom desk tabs
+      const shiftTabMap: Record<string, BottomTab> = {
+        "!": "triggers",
+        "@": "depth",
+        "#": "backtest",
+        "$": "activity",
+        "%": "stress",
+      };
+      if (e.shiftKey && shiftTabMap[e.key]) {
+        e.preventDefault();
+        setBottomTab(shiftTabMap[e.key]);
+        return;
+      }
+
       const k = e.key.toLowerCase();
+      if (e.shiftKey && k === "x") {
+        e.preventDefault();
+        if (selectedRule.status === "Armed") {
+          handleToggleArm(selectedRule);
+        } else {
+          setNotice({ kind: "warn", text: "Nothing armed on this row." });
+        }
+        return;
+      }
+
       if (k === "/") {
         e.preventDefault();
         setCmdOpen(true);
@@ -624,27 +720,47 @@ export default function TaperTerminalPage() {
         const targetMkt: MarketSymbol = k === "1" ? "SOL-PERP" : k === "2" ? "BTC-PERP" : "ETH-PERP";
         const match = rules.find((r) => r.market === targetMkt);
         if (match) selectRule(match);
-      } else if (k === "s") {
+      } else if (k === "p") {
         setTicketTab("protect");
       } else if (k === "l") {
         setTicketTab("ladder");
-      } else if (k === "x") {
+      } else if (k === "s") {
         setTicketTab("spread");
-      } else if (k === "b") {
-        setBottomTab("backtest");
-      } else if (k === "v") {
-        setBottomTab("stress");
-      } else if (k === "c") {
+      } else if (k === "h") {
+        setTicketTab("hedge");
+      } else if (k === "q" || k === "w" || k === "e" || k === "r") {
         setTicketTab("protect");
-        setCopulaEnabled((v) => !v);
-      } else if (k === "d") {
-        setBottomTab("triggers");
-        setShowLiveDevnetTable((v) => !v);
+        if (k === "r") {
+          setTicketCutBase(liqShield.safeCutBase);
+        } else {
+          const frac = k === "q" ? 0.25 : k === "w" ? 0.5 : 0.75;
+          setTicketCutBase(Number((selectedRule.baseSize * frac).toFixed(selectedRule.baseSize < 1 ? 4 : 2)));
+        }
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const step = e.shiftKey ? 5 : 1;
+        setTicketTriggerPct((v) =>
+          Math.min(95, Math.max(5, v + (e.key === "ArrowUp" ? step : -step)))
+        );
+      } else if (k === "j" || k === "k") {
+        const idx = rules.findIndex((r) => r.id === selectedRule.id);
+        if (idx >= 0 && rules.length > 1) {
+          const next = k === "j" ? (idx + 1) % rules.length : (idx - 1 + rules.length) % rules.length;
+          selectRule(rules[next]);
+        }
+      } else if (timeframe === "Replay" && e.key === " ") {
+        e.preventDefault();
+        setReplayPlaying((p) => !p);
+      } else if (timeframe === "Replay" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        setReplayPlaying(false);
+        setReplayIdx((i) => Math.min(59, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1))));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cmdOpen, rules]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cmdOpen, shortcutsOpen, contractsOpen, rules, selectedRule, timeframe]);
 
   function selectRule(rule: StandingRule) {
     setSelectedRuleId(rule.id);
@@ -954,22 +1070,28 @@ export default function TaperTerminalPage() {
     if (verb === "spread") {
       setTicketTab("spread");
       setCmdOpen(false);
-      setNotice({ kind: "ok", text: "Switched to V3 Atomic 2-Leg Ratio-Locked Spread Exit (SOL/ETH)." });
+      setNotice({ kind: "ok", text: "Switched to 2-leg spread exit (SOL / ETH)." });
       return;
     }
 
     if (verb === "backtest") {
       setBottomTab("backtest");
       setCmdOpen(false);
-      setNotice({ kind: "ok", text: "Opened 5-Regime Quantitative Cascade Backtest (+$16,385 edge vs Unprotected)." });
+      return;
+    }
+
+    if (verb === "tests" || verb === "bpf") {
+      setBottomTab("stress");
+      setCmdOpen(false);
       return;
     }
 
     if (verb === "copula") {
       setTicketTab("protect");
+      setShowAdvanced(true);
       setCopulaEnabled(true);
       setCmdOpen(false);
-      setNotice({ kind: "ok", text: "Enabled 2-Pool Gaussian Copula composite trigger (Phi_2(z1, z2; rho))." });
+      setNotice({ kind: "ok", text: "Enabled 2-pool Gaussian copula trigger." });
       return;
     }
 
@@ -993,12 +1115,14 @@ export default function TaperTerminalPage() {
     }
 
     if (verb === "blink") {
-      const blinkUrl = `${window.location.origin}/api/actions/protect?market=${encodeURIComponent(
+      const actionUrl = `${window.location.origin}/api/actions/protect?market=${encodeURIComponent(
         selectedRule.market
       )}&trigger=${ticketTriggerPct}&cut=${ticketCutBase}&minDepth=${ticketMinDepth}`;
-      navigator.clipboard?.writeText(blinkUrl).catch(() => {});
+      const dialUrl = `https://dial.to/?action=${encodeURIComponent(`solana-action:${actionUrl}`)}`;
+      window.open(dialUrl, "_blank", "noopener,noreferrer");
+      navigator.clipboard?.writeText(actionUrl).catch(() => {});
       setCmdOpen(false);
-      setNotice({ kind: "ok", text: `Copied Solana Blink URL: ${blinkUrl}` });
+      setNotice({ kind: "ok", text: "Opened Blink on dial.to and copied action URL." });
       return;
     }
 
@@ -1068,12 +1192,12 @@ export default function TaperTerminalPage() {
       );
       pushLog(
         "Armed",
-        `Imported live Mainnet Drift trader ${data.authority.slice(0, 6)}… (${data.positions.length} open perps)`,
-        `${data.effectiveLeverage}× eff. lev · $${data.totalNotionalUsd.toLocaleString()} notional · OrbitFlare Mainnet`
+        `Imported Mainnet Drift trader ${data.authority.slice(0, 6)}… (${data.positions.length} open perps)`,
+        `${data.effectiveLeverage}× leverage · $${data.totalNotionalUsd.toLocaleString()} notional`
       );
       setNotice({
         kind: "ok",
-        text: `Loaded LIVE Mainnet Drift v2 trader ${data.authority.slice(0, 8)}… (${data.positions.length} open perp positions, $${data.totalNotionalUsd.toLocaleString()} notional).`,
+        text: `Loaded Mainnet Drift trader ${data.authority.slice(0, 8)}… (${data.positions.length} open positions, $${data.totalNotionalUsd.toLocaleString()} notional).`,
       });
     } catch {
       setNotice({ kind: "warn", text: "Failed to read live Drift Mainnet account." });
@@ -1108,21 +1232,22 @@ export default function TaperTerminalPage() {
           })
         );
         const sig = await sendTransaction(tx, connection);
+        await refreshDevnetState(true);
         pushLog(
           "Armed",
-          `V3 Spread PDA armed (-${spreadLegASol} SOL / -${spreadLegBEth} ETH)`,
-          `max Δ ≤ $${spreadMaxDriftUsd} · tx ${sig.slice(0, 8)}…`
+          `2-leg spread armed (-${spreadLegASol} SOL / -${spreadLegBEth} ETH)`,
+          `max drift ≤ $${spreadMaxDriftUsd} · tx ${sig.slice(0, 8)}…`
         );
-        setNotice({ kind: "ok", text: `Confirmed V3 SpreadPolicy PDA on Devnet (${sig.slice(0, 10)}…).` });
+        setNotice({ kind: "ok", text: `Confirmed 2-leg spread on Devnet (${sig.slice(0, 10)}…).` });
       } else {
         pushLog(
           "Armed",
-          `Staged V3 Spread PDA (-${spreadLegASol} SOL / -${spreadLegBEth} ETH)`,
-          `max Δ ≤ $${spreadMaxDriftUsd} · ≥${ticketTriggerPct}% YES · connect wallet to broadcast`
+          `Staged 2-leg spread (-${spreadLegASol} SOL / -${spreadLegBEth} ETH)`,
+          `max drift ≤ $${spreadMaxDriftUsd} · ≥${ticketTriggerPct}% YES · connect wallet to broadcast`
         );
         setNotice({
           kind: "ok",
-          text: `Staged V3 Atomic 2-Leg Spread (-${spreadLegASol} SOL / -${spreadLegBEth} ETH, Δ ≤ $${spreadMaxDriftUsd}). Standing Devnet PDA: 3WajuRAq…Mmu9p.`,
+          text: `Staged 2-leg spread (-${spreadLegASol} SOL / -${spreadLegBEth} ETH, drift ≤ $${spreadMaxDriftUsd}). Connect wallet to sign.`,
         });
       }
     } catch (err: any) {
@@ -1150,10 +1275,10 @@ export default function TaperTerminalPage() {
       return mainnetPortfolioEquity;
     }
     const totalPnl =
-      (telemetry.markets.SOL - 69.4) * 12.5 +
-      (telemetry.markets.BTC - 60150) * -0.35 +
-      (telemetry.markets.ETH - 1625) * 3.0;
-    return 48500 + totalPnl;
+      (telemetry.markets.SOL - 60.4) * 45 +
+      (telemetry.markets.BTC - 60150) * -0.08 +
+      (telemetry.markets.ETH - 1625) * 1.5;
+    return Math.max(400, 1450 + totalPnl);
   }, [telemetry.markets, mainnetPortfolioEquity]);
 
   const liveMarginHealth = useMemo(() => {
@@ -1471,8 +1596,13 @@ export default function TaperTerminalPage() {
           const policyPda = derivePolicyPda(publicKey, 0, rule.perpMarketIndex, rule.trancheId);
           const tx = buildAtomicRevokeTransaction(publicKey, 0, policyPda);
           revokeSig = await sendTransaction(tx, connection);
-        } catch {
-          // preview fallback
+          await refreshDevnetState();
+        } catch (err: any) {
+          setNotice({
+            kind: "warn",
+            text: err?.message ? `Revoke cancelled: ${err.message}` : "Revoke transaction rejected by wallet.",
+          });
+          return;
         }
       }
       setRules((prev) => prev.map((r) => (r.id === rule.id ? { ...r, status: "Revoked" } : r)));
@@ -1480,13 +1610,13 @@ export default function TaperTerminalPage() {
         kind: "warn",
         text: revokeSig
           ? `Revoked on Devnet (${revokeSig.slice(0, 8)}…) — delegate cleared.`
-          : `Revoked ${rule.market} ${rule.trancheLabel} — Drift delegate cleared.`,
+          : `Revoked ${rule.market} ${rule.trancheLabel} (demo preview).`,
       });
-      pushLog("Revoked", `${rule.market} ${rule.trancheLabel} revoked`, "Policy PDA closed · delegate zeroed");
+      pushLog("Revoked", `${rule.market} ${rule.trancheLabel} revoked`, revokeSig ? `tx ${revokeSig.slice(0, 8)}…` : "Preview mode");
     } else if (rule.status === "Waiting" || rule.status === "Revoked") {
       setRules((prev) => prev.map((r) => (r.id === rule.id ? { ...r, status: "Armed" } : r)));
       setNotice({ kind: "ok", text: `Armed ${rule.market} ${rule.trancheLabel}.` });
-      pushLog("Armed", `${rule.market} ${rule.trancheLabel} armed`, `min depth $${rule.minDepthUsdg} · 4-slot delay`);
+      pushLog("Armed", `${rule.market} ${rule.trancheLabel} armed`, `min depth $${rule.minDepthUsdg}`);
     }
   }
 
@@ -1514,7 +1644,7 @@ export default function TaperTerminalPage() {
     setRules((prev) =>
       prev.map((r) =>
         r.id === rule.id
-          ? { ...r, baseSize: afterSize, currentProb: obsProb, status: "Fired", txSig: "4dfR...JYMv" }
+          ? { ...r, baseSize: afterSize, currentProb: obsProb, status: "Fired", txSig: "Simulated" }
           : r
       )
     );
@@ -1535,26 +1665,36 @@ export default function TaperTerminalPage() {
     let revokeAllSig: string | undefined;
     if (connected && publicKey && sendTransaction) {
       try {
-        const pdas = armedRules.map((r) =>
-          derivePolicyPda(publicKey, 0, r.perpMarketIndex, r.trancheId)
-        );
-        const tx = buildMultiRevokeTransaction(publicKey, 0, pdas);
+        const onChainPdas =
+          devnetState && devnetState.owner === publicKey.toBase58() && devnetState.policies.length > 0
+            ? devnetState.policies.filter((p) => p.active && !p.executed).map((p) => new PublicKey(p.pubkey))
+            : armedRules.map((r) => derivePolicyPda(publicKey, 0, r.perpMarketIndex, r.trancheId));
+        if (onChainPdas.length === 0) {
+          setNotice({ kind: "warn", text: "No active on-chain policies found for this wallet." });
+          return;
+        }
+        const tx = buildMultiRevokeTransaction(publicKey, 0, onChainPdas);
         revokeAllSig = await sendTransaction(tx, connection);
-      } catch {
-        // preview fallback
+        await refreshDevnetState();
+      } catch (err: any) {
+        setNotice({
+          kind: "warn",
+          text: err?.message ? `Revoke all cancelled: ${err.message}` : "Revoke all transaction rejected by wallet.",
+        });
+        return;
       }
     }
     setRules((prev) => prev.map((r) => (r.status === "Armed" ? { ...r, status: "Revoked" } : r)));
     setNotice({
       kind: "warn",
       text: revokeAllSig
-        ? `Revoked ${armedRules.length} armed triggers on Devnet (${revokeAllSig.slice(0, 8)}…) · Drift delegate cleared.`
-        : `Revoked ${armedRules.length} armed triggers · Drift delegate cleared.`,
+        ? `Revoked ${armedRules.length} triggers on Devnet (${revokeAllSig.slice(0, 8)}…) · delegate cleared.`
+        : `Revoked ${armedRules.length} triggers (demo preview).`,
     });
     pushLog(
       "Revoked",
-      `Revoked all (${armedRules.length}) armed triggers`,
-      revokeAllSig ? `Atomic multi-ix tx ${revokeAllSig.slice(0, 8)}… · delegate zeroed` : "Policy PDAs closed · delegate zeroed"
+      `Revoked all (${armedRules.length}) triggers`,
+      revokeAllSig ? `tx ${revokeAllSig.slice(0, 8)}… · delegate cleared` : "Preview mode"
     );
   }
 
@@ -1617,27 +1757,40 @@ export default function TaperTerminalPage() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-3.5 shrink-0 text-[12px]">
-          <div className="hidden lg:flex items-center gap-1.5 font-mono-num text-[#848E9C]">
-            <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ backgroundColor: telemetry.orbitflareOk ? "#0ECB81" : "#F6465D" }}
-            />
-            <span>{telemetry.provider} Mainnet</span>
-            <span className="text-[#5E6673]">#{telemetry.slot.toLocaleString()}</span>
-            <span className="text-[#5E6673]">{telemetry.feedLatencyMs}ms</span>
-          </div>
+        <div className="flex items-center gap-2.5 shrink-0 text-[12px]">
+          {(!telemetry.orbitflareOk || telemetry.feedLatencyMs > 2000) && (
+            <span className="hidden lg:inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#F6465D]/15 text-[#F6465D] font-mono-num text-[11px]">
+              Feed delayed
+            </span>
+          )}
           <div className="hidden sm:flex items-center gap-1.5 font-mono-num">
-            <span className="text-[#5E6673]">Equity</span>
+            <span className="text-[#5E6673]">
+              {mainnetWalletLoaded ? "Mainnet Equity" : "Demo Equity"}
+            </span>
             <span className="text-[#EAECEF] font-medium">{fmtUsd(accountEquity)}</span>
           </div>
           <button
             type="button"
+            onClick={() => setContractsOpen(true)}
+            className="hidden md:inline-flex items-center px-2 py-1 rounded-[4px] bg-[#141821] border border-[#232936] hover:border-[#3E485C] text-[11px] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
+          >
+            Proofs
+          </button>
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            title="Keyboard shortcuts (?)"
+            className="hidden sm:inline-flex items-center justify-center w-6 h-6 rounded-[4px] bg-[#141821] border border-[#232936] hover:border-[#3E485C] font-mono-num text-[11px] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
+          >
+            ?
+          </button>
+          <button
+            type="button"
             onClick={() => setCmdOpen(true)}
-            title="Desk Command Bar (⌘K or /) · Hotkeys: 1/2/3 Market · S Safe · L Ladder · C Copula · D Devnet PDAs"
+            title={`Command palette (${isMac ? "⌘K" : "Ctrl K"} or /)`}
             className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[#141821] border border-[#232936] hover:border-[#3E485C] font-mono-num text-[11px] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
           >
-            <span>⌘K</span>
+            <span>{isMac ? "⌘K" : "Ctrl K"}</span>
           </button>
           <WalletMultiButton />
         </div>
@@ -1685,27 +1838,6 @@ export default function TaperTerminalPage() {
             </div>
 
             <div>
-              <div className="text-[10px] text-[#5E6673] font-sans uppercase tracking-[0.04em]">Event</div>
-              <div className="text-[12px] font-sans text-[#EAECEF] max-w-[140px] sm:max-w-[165px] truncate">
-                {selectedRule.shortEvent}
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[10px] text-[#5E6673] font-sans uppercase tracking-[0.04em]">YES Odds</div>
-              <div className="text-[12px] text-[#60A5FA] font-medium">
-                {(displayProb * 100).toFixed(1)}%
-              </div>
-            </div>
-
-            <div>
-              <div className="text-[10px] text-[#5E6673] font-sans uppercase tracking-[0.04em]">Depth</div>
-              <div className={`text-[12px] ${breakdown.depthPasses ? "text-[#0ECB81]" : "text-[#F6465D]"}`}>
-                ${breakdown.currentDepthUsdg.toFixed(0)}
-              </div>
-            </div>
-
-            <div>
               <div className="text-[10px] text-[#5E6673] font-sans uppercase tracking-[0.04em]">
                 <span className="hidden sm:inline">Margin </span>Health
               </div>
@@ -1717,11 +1849,11 @@ export default function TaperTerminalPage() {
                     ? "text-[#F0B90B]"
                     : "text-[#F6465D]"
                 }`}
-                title={`Total Portfolio Notional: $${Math.round(liveMarginHealth.totalNotional).toLocaleString()} · After cut: ${liveMarginHealth.afterPct}%`}
+                title={`Portfolio notional $${Math.round(liveMarginHealth.totalNotional).toLocaleString()} · After cut: ${liveMarginHealth.afterPct}%`}
               >
                 {liveMarginHealth.beforePct}%
                 {liveMarginHealth.afterPct > liveMarginHealth.beforePct && (
-                  <span className="text-[10.5px] text-[#687282]"> → {liveMarginHealth.afterPct}%</span>
+                  <span className="text-[10.5px] text-[#0ECB81]"> → {liveMarginHealth.afterPct}%</span>
                 )}
               </div>
             </div>
@@ -1731,16 +1863,16 @@ export default function TaperTerminalPage() {
               const f = telemetry.driftFunding?.[key];
               if (!f) return null;
               return (
-                <div className="hidden lg:block" title={`Live Drift v2 Mainnet Mark-Oracle Basis: ${f.basisBps >= 0 ? "+" : ""}${f.basisBps} bps`}>
+                <div className="hidden lg:block" title={`Drift Mainnet mark-oracle basis: ${f.basisBps >= 0 ? "+" : ""}${f.basisBps} bps`}>
                   <div className="text-[10px] text-[#5E6673] font-sans uppercase tracking-[0.04em]">
-                    Drift 1h Fund
+                    1h Funding
                   </div>
                   <div className={`text-[12px] ${f.funding1hPct >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]"}`}>
                     {f.funding1hPct >= 0 ? "+" : ""}
                     {f.funding1hPct.toFixed(4)}%{" "}
                     <span className="text-[10.5px] text-[#687282]">
                       ({f.fundingAprPct >= 0 ? "+" : ""}
-                      {f.fundingAprPct.toFixed(1)}%)
+                      {f.fundingAprPct.toFixed(0)}% APR)
                     </span>
                   </div>
                 </div>
@@ -1772,7 +1904,7 @@ export default function TaperTerminalPage() {
           {/* Chart Timeframe Toolbar */}
           <div className="h-9 px-3.5 border-b border-[#1E232D] bg-[#0B0D11] flex items-center justify-between gap-2 text-[11.5px] shrink-0">
             <div className="flex items-center gap-1">
-              {(["15m", "1H", "4H", "Replay"] as Timeframe[]).map((tf) => (
+              {(["15m", "1H", "4H"] as Timeframe[]).map((tf) => (
                 <button
                   key={tf}
                   type="button"
@@ -1783,14 +1915,26 @@ export default function TaperTerminalPage() {
                       : "text-[#687282] hover:text-[#EAECEF]"
                   }`}
                 >
-                  {tf === "Replay" ? "FOMC Replay" : tf}
+                  {tf}
                 </button>
               ))}
+              <span className="mx-1 text-[#232936]">|</span>
+              <button
+                type="button"
+                onClick={() => setTimeframe(timeframe === "Replay" ? "1H" : "Replay")}
+                className={`px-2 py-0.5 rounded-[3px] font-medium cursor-pointer transition-colors ${
+                  timeframe === "Replay"
+                    ? "bg-[#0ECB81]/15 text-[#0ECB81]"
+                    : "text-[#848E9C] hover:text-[#EAECEF]"
+                }`}
+              >
+                Cascade replay
+              </button>
               {timeframe === "Replay" && (
                 <button
                   type="button"
                   onClick={() => setReplayPlaying((p) => !p)}
-                  className="ml-2 px-2 py-0.5 rounded-[3px] bg-[#0ECB81] text-[#0B0D11] font-semibold cursor-pointer"
+                  className="ml-1 px-2 py-0.5 rounded-[3px] bg-[#0ECB81] text-[#0B0D11] font-semibold cursor-pointer"
                 >
                   {replayPlaying ? "Pause" : "Play"}
                 </button>
@@ -1812,11 +1956,18 @@ export default function TaperTerminalPage() {
                     {replayStats.savedUsd > 1 ? ` (+${fmtUsd(replayStats.savedUsd)} saved)` : ""}
                   </span>
                 </span>
-              ) : (
-                <span className="hidden sm:inline">
-                  {candleSourceLabel} · Pyth Oracle · PREDICT pm-AMM
+              ) : telemetry.polymarketRef?.live ? (
+                <span
+                  title={telemetry.polymarketRef.title}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#141821] border border-[#1E2533] text-[#9EA7B5] max-w-[320px] truncate"
+                >
+                  <span className="text-[#687282] shrink-0">Polymarket</span>
+                  <span className="truncate">{telemetry.polymarketRef.title}</span>
+                  <span className="text-[#EAECEF] font-medium shrink-0">
+                    {(telemetry.polymarketRef.probYes * 100).toFixed(1)}%
+                  </span>
                 </span>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -1843,22 +1994,33 @@ export default function TaperTerminalPage() {
           {/* Bottom Tabbed Desk (anchored cleanly above footer — chart absorbs extra height on tall viewports) */}
           <section className="shrink-0 border-t border-[#1E232D] bg-[#0D1016] flex flex-col">
             <div>
-              {/* Single-line horizontally scrollable tab bar with right-aligned mobile Edit CTA */}
+              {/* Clean 5-tab desk navigation bar */}
               <div className="h-11 md:h-9 px-4 border-b border-[#1E232D] flex items-center justify-between gap-3 text-[12px]">
                 <div className="flex items-center gap-3 md:gap-5 h-full overflow-x-auto whitespace-nowrap">
                   {(
                     [
                       ["triggers", `Positions (${rules.length})`],
                       ["depth", "Payoff & Depth"],
-                      ["backtest", "Backtest (87d Real)"],
+                      ["backtest", "Backtest"],
                       ["activity", `Activity (${auditLog.length})`],
-                      ["stress", "Live BPF"],
+                      ["stress", "Safety Tests"],
                     ] as [BottomTab, string][]
                   ).map(([tab, label]) => (
                     <button
                       key={tab}
                       type="button"
                       onClick={() => setBottomTab(tab)}
+                      onMouseEnter={() => {
+                        if (tab === "depth") {
+                          import("@/components/GaussianCurveSvg");
+                          import("@/components/ConvexPayoffSvg");
+                          import("@/components/ShockMatrixTable");
+                        } else if (tab === "backtest") {
+                          import("@/components/CascadeBacktestPanel");
+                        } else if (tab === "stress") {
+                          import("@/components/LiveBpfConsole");
+                        }
+                      }}
                       className={`h-full font-medium cursor-pointer border-b-2 transition-colors shrink-0 ${
                         bottomTab === tab
                           ? "border-[#EAECEF] text-[#EAECEF]"
@@ -1877,72 +2039,78 @@ export default function TaperTerminalPage() {
                   }}
                   className="lg:hidden h-8 px-2.5 rounded-[5px] bg-[#0ECB81]/15 border border-[#0ECB81]/35 text-[#0ECB81] font-medium text-[11.5px] shrink-0 cursor-pointer"
                 >
-                  {isUpdatingSelectedArmed ? `Edit ${selectedRule.trancheLabel}` : "+ Protect"}
+                  {isUpdatingSelectedArmed ? "Edit trigger" : "+ Protect"}
                 </button>
-                <div className="hidden md:flex items-center gap-2 shrink-0">
-                  {bottomTab === "triggers" && (
-                    <button
-                      type="button"
-                      disabled={isLoadingMainnet}
-                      onClick={() => handleImportMainnetDrift()}
-                      title="Load a real active Drift Protocol v2 Mainnet trader via OrbitFlare RPC"
-                      className={`px-2 py-0.5 rounded-[4px] font-mono-num text-[10.5px] border transition-colors cursor-pointer ${
-                        mainnetWalletLoaded
-                          ? "bg-[#60A5FA]/15 border-[#60A5FA]/50 text-[#60A5FA]"
-                          : "bg-[#141821] border-[#232936] text-[#848E9C] hover:text-[#EAECEF]"
-                      }`}
-                    >
-                      {isLoadingMainnet
-                        ? "Reading Mainnet…"
-                        : mainnetWalletLoaded
-                        ? `Mainnet Drift ${mainnetWalletLoaded} ✓`
-                        : "Import Mainnet Drift"}
-                    </button>
-                  )}
-                  {bottomTab === "triggers" && mainnetWalletLoaded && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRules(INITIAL_RULES);
-                        selectRule(INITIAL_RULES[0]);
-                        setMainnetWalletLoaded(null);
-                        setMainnetPortfolioEquity(null);
-                        setNotice({ kind: "ok", text: "Restored default desk portfolio." });
-                      }}
-                      className="px-2 py-0.5 rounded-[4px] font-mono-num text-[10.5px] bg-[#141821] border border-[#232936] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
-                    >
-                      × Demo
-                    </button>
-                  )}
-                  {bottomTab === "triggers" && devnetState && devnetState.policies.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowLiveDevnetTable((v) => !v)}
-                      className={`px-2 py-0.5 rounded-[4px] font-mono-num text-[10.5px] border transition-colors cursor-pointer ${
-                        showLiveDevnetTable
-                          ? "bg-[#0ECB81]/15 border-[#0ECB81]/50 text-[#0ECB81]"
-                          : "bg-[#141821] border-[#232936] text-[#848E9C] hover:text-[#EAECEF]"
-                      }`}
-                    >
-                      {showLiveDevnetTable
-                        ? `Devnet Live (${devnetState.activePoliciesCount}) ✓`
-                        : `Devnet Live (${devnetState.activePoliciesCount})`}
-                    </button>
-                  )}
-                  <a
-                    href="https://explorer.solana.com/address/EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc?cluster=devnet"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-mono-num text-[11px] text-[#5E6673] hover:text-[#EAECEF] transition-colors"
-                  >
-                    Policy Guardian EQZDeUDM…Lwxc ↗
-                  </a>
-                </div>
               </div>
 
-              {/* TAB 1: Triggers Blotter */}
+              {/* TAB 1: Positions & Triggers Blotter */}
               {bottomTab === "triggers" && (
                 <div>
+                  {/* Inline Drift Mainnet wallet lookup + Devnet PDA toggle + Revoke all */}
+                  <div className="hidden md:flex items-center justify-between gap-2 px-4 py-1.5 border-b border-[#161A22] bg-[#0B0D11] text-[11px]">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleImportMainnetDrift(mainnetInput.trim() || undefined);
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <input
+                        type="text"
+                        value={mainnetInput}
+                        onChange={(e) => setMainnetInput(e.target.value)}
+                        placeholder="Paste Drift Mainnet wallet…"
+                        aria-label="Drift Mainnet wallet address"
+                        className="w-48 h-6 px-2 rounded-[4px] bg-[#12161E] border border-[#232936] font-mono-num text-[10.5px] text-[#EAECEF] placeholder:text-[#5E6673] focus:outline-none focus:border-[#3E485C]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={isLoadingMainnet}
+                        className="h-6 px-2 rounded-[4px] bg-[#141821] border border-[#232936] text-[#C6CDD8] hover:text-[#EAECEF] hover:border-[#3E485C] cursor-pointer disabled:opacity-50"
+                      >
+                        {isLoadingMainnet ? "Loading…" : mainnetWalletLoaded ? `Mainnet ${mainnetWalletLoaded}` : "Import Drift"}
+                      </button>
+                      {mainnetWalletLoaded && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRules(INITIAL_RULES);
+                            selectRule(INITIAL_RULES[0]);
+                            setMainnetWalletLoaded(null);
+                            setMainnetPortfolioEquity(null);
+                            setMainnetInput("");
+                          }}
+                          className="h-6 px-2 rounded-[4px] bg-[#141821] border border-[#232936] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
+                        >
+                          Reset demo
+                        </button>
+                      )}
+                    </form>
+                    <div className="flex items-center gap-2 font-mono-num text-[10.5px]">
+                      {devnetState && devnetState.policies.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowLiveDevnetTable((v) => !v)}
+                          className={`h-6 px-2 rounded-[4px] border cursor-pointer ${
+                            showLiveDevnetTable
+                              ? "bg-[#1A202B] border-[#3E485C] text-[#EAECEF]"
+                              : "bg-[#12161E] border-[#232936] text-[#848E9C] hover:text-[#EAECEF]"
+                          }`}
+                        >
+                          {showLiveDevnetTable
+                            ? "Show positions"
+                            : `Devnet policies (${devnetState.activePoliciesCount})`}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleRevokeAll}
+                        className="h-6 px-2 rounded-[4px] border border-[#F6465D]/35 bg-[#F6465D]/10 text-[#F6465D] hover:border-[#F6465D] font-sans font-medium cursor-pointer"
+                      >
+                        Revoke all
+                      </button>
+                    </div>
+                  </div>
                   {/* Mobile cards with cut size + inline Revoke/Arm actions */}
                   <div className="md:hidden divide-y divide-[#171B24]">
                     {rules.map((rule) => {
@@ -2034,11 +2202,12 @@ export default function TaperTerminalPage() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#151922] font-mono-num">
-                        {rules.map((rule) => {
+                        {rules.map((rule, rowIdx) => {
                           const mark = liveMarkFor(rule.market);
                           const pnl = (mark - rule.entryPrice) * rule.baseSize * (rule.side === "Long" ? 1 : -1);
                           const active = rule.id === selectedRule.id;
                           const depthNow = gaussianPoolDepth(rule.currentProb, rule.effectiveLiquidityUsdg);
+                          const isGroupedSubRow = rowIdx > 0 && rules[rowIdx - 1].market === rule.market;
                           return (
                             <tr
                               key={rule.id}
@@ -2053,18 +2222,34 @@ export default function TaperTerminalPage() {
                                     active ? "bg-[#0ECB81]" : "bg-transparent"
                                   }`}
                                 />
-                                <span className="font-sans font-medium text-[#EAECEF]">{rule.market}</span>
-                                <span className="ml-1.5 text-[11px] text-[#5E6673]">{rule.trancheLabel}</span>
+                                {isGroupedSubRow ? (
+                                  <span className="pl-2 text-[11px] text-[#687282]">
+                                    └ {rule.trancheLabel || `Tranche ${rule.trancheId + 1}`}
+                                  </span>
+                                ) : (
+                                  <>
+                                    <span className="font-sans font-medium text-[#EAECEF]">{rule.market}</span>
+                                    {rule.trancheLabel && (
+                                      <span className="ml-1.5 text-[11px] text-[#5E6673]">{rule.trancheLabel}</span>
+                                    )}
+                                  </>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 whitespace-nowrap">
-                                <span className={rule.side === "Long" ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                                  {rule.side === "Long" ? "+" : "-"}
-                                  {rule.baseSize}
-                                </span>
-                                <span className="mx-1.5 text-[#2B3240]">·</span>
-                                <span className={pnl >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                                  {fmtUsd(pnl, true)}
-                                </span>
+                                {isGroupedSubRow ? (
+                                  <span className="text-[#3E485C]">—</span>
+                                ) : (
+                                  <>
+                                    <span className={rule.side === "Long" ? "text-[#0ECB81]" : "text-[#F6465D]"}>
+                                      {rule.side === "Long" ? "+" : "-"}
+                                      {rule.baseSize}
+                                    </span>
+                                    <span className="mx-1.5 text-[#2B3240]">·</span>
+                                    <span className={pnl >= 0 ? "text-[#0ECB81]" : "text-[#F6465D]"}>
+                                      {fmtUsd(pnl, true)}
+                                    </span>
+                                  </>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 whitespace-nowrap">
                                 <span className="font-sans text-[#EAECEF]">{rule.shortEvent}</span>
@@ -2086,11 +2271,13 @@ export default function TaperTerminalPage() {
                               <td className="py-2.5 px-3 whitespace-nowrap">
                                 <span
                                   className={`text-[11.5px] font-medium ${
-                                    rule.status === "Armed"
-                                      ? "text-[#0ECB81]"
-                                      : rule.status === "Fired"
+                                    rule.status === "Fired"
                                       ? "text-[#60A5FA]"
-                                      : "text-[#687282]"
+                                      : rule.status === "Revoked"
+                                      ? "text-[#F6465D]"
+                                      : rule.status === "Waiting"
+                                      ? "text-[#F0B90B]"
+                                      : "text-[#9EA7B5]"
                                   }`}
                                 >
                                   {rule.status}
@@ -2262,15 +2449,17 @@ export default function TaperTerminalPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          const blinkUrl = `${window.location.origin}/api/actions/protect?market=${encodeURIComponent(
+                          const actionUrl = `${window.location.origin}/api/actions/protect?market=${encodeURIComponent(
                             selectedRule.market
                           )}&trigger=${ticketTriggerPct}&cut=${ticketCutBase}&minDepth=${ticketMinDepth}`;
-                          navigator.clipboard?.writeText(blinkUrl).catch(() => {});
-                          setNotice({ kind: "ok", text: `Copied Solana Blink URL: ${blinkUrl}` });
+                          const dialUrl = `https://dial.to/?action=${encodeURIComponent(`solana-action:${actionUrl}`)}`;
+                          window.open(dialUrl, "_blank", "noopener,noreferrer");
+                          navigator.clipboard?.writeText(actionUrl).catch(() => {});
+                          setNotice({ kind: "ok", text: "Opened Blink on dial.to and copied action URL." });
                         }}
                         className="px-2 py-0.5 rounded-[4px] bg-[#151A24] border border-[#252D3D] text-[#0ECB81] hover:border-[#0ECB81] cursor-pointer"
                       >
-                        Copy Blink
+                        Open Blink ↗
                       </button>
                       <button
                         type="button"
@@ -2316,87 +2505,46 @@ export default function TaperTerminalPage() {
                 </div>
               )}
 
-              {/* TAB 4: Live Solana Devnet sBPFv3 Validator Console (Zero-Wallet Real simulateTransaction) */}
+              {/* TAB 4: On-Chain Safety Tests */}
               {bottomTab === "stress" && <LiveBpfConsole />}
-            </div>
-
-            {/* Bottom Institutional Execution & Telemetry Bar (anchors tall 1200px viewports cleanly) */}
-            <div className="px-4 py-2.5 border-t border-[#181C25] bg-[#0B0D11] flex flex-wrap items-center justify-between gap-x-6 gap-y-1.5 text-[11px] font-mono-num text-[#687282]">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span>
-                  Delegate <span className="text-[#848E9C]">{activePdas.delegatePda.slice(0, 8)}…</span>
-                </span>
-                <span>
-                  PREDICT <span className="text-[#848E9C]">EvWE8LGz…75yV</span>
-                </span>
-                <span>
-                  Drift v2 <span className="text-[#848E9C]">dRiftyHA…33UH</span>
-                </span>
-                <span className="text-[#0ECB81]">Reduce-Only · Oracle-Anchored · Single-Fire</span>
-              </div>
-              <div className="flex items-center gap-2.5">
-                <span>OrbitFlare {telemetry.feedLatencyMs}ms</span>
-                <LatencySparklineSvg samplesMs={latencySamples} budgetMs={400} />
-              </div>
             </div>
           </section>
         </div>
 
-        {/* RIGHT PANE (340px fixed): Pure Order Ticket + Live PREDICT pm-AMM Depth Ladder + Bound Pool */}
+        {/* RIGHT PANE (340px fixed): Order Ticket + PREDICT pm-AMM Depth Ladder */}
         <aside id="order-ticket" className="border-t lg:border-t-0 lg:border-l border-[#1E232D] bg-[#0E1117] flex flex-col min-h-0">
-          <form onSubmit={handleSubmitTicket} className="p-3.5 space-y-2.5 border-b border-[#1E232D] shrink-0">
-            {/* Underlined Mode Switcher: Protect | Ladder | Spread (V3) | Hedge */}
+          <form id="order-ticket-form" onSubmit={handleSubmitTicket} className="p-3.5 space-y-2.5 border-b border-[#1E232D] shrink-0">
+            {/* Underlined Mode Switcher: Protect | Ladder | Spread | Hedge */}
             <div className="grid grid-cols-4 border-b border-[#1E232D] text-[12px] font-medium">
-              <button
-                type="button"
-                onClick={() => setTicketTab("protect")}
-                className={`pb-2 border-b-2 -mb-[1px] transition-colors cursor-pointer ${
-                  ticketTab === "protect"
-                    ? "border-[#0ECB81] text-[#EAECEF]"
-                    : "border-transparent text-[#687282] hover:text-[#EAECEF]"
-                }`}
-              >
-                Protect
-              </button>
-              <button
-                type="button"
-                onClick={() => setTicketTab("ladder")}
-                className={`pb-2 border-b-2 -mb-[1px] transition-colors cursor-pointer ${
-                  ticketTab === "ladder"
-                    ? "border-[#0ECB81] text-[#EAECEF]"
-                    : "border-transparent text-[#687282] hover:text-[#EAECEF]"
-                }`}
-              >
-                Ladder
-              </button>
-              <button
-                type="button"
-                onClick={() => setTicketTab("spread")}
-                className={`pb-2 border-b-2 -mb-[1px] transition-colors cursor-pointer ${
-                  ticketTab === "spread"
-                    ? "border-[#F0B90B] text-[#EAECEF]"
-                    : "border-transparent text-[#687282] hover:text-[#EAECEF]"
-                }`}
-              >
-                Spread
-              </button>
-              <button
-                type="button"
-                onClick={() => setTicketTab("hedge")}
-                className={`pb-2 border-b-2 -mb-[1px] transition-colors cursor-pointer ${
-                  ticketTab === "hedge"
-                    ? "border-[#60A5FA] text-[#EAECEF]"
-                    : "border-transparent text-[#687282] hover:text-[#EAECEF]"
-                }`}
-              >
-                Hedge
-              </button>
+              {(
+                [
+                  ["protect", "Protect", "P", "border-[#0ECB81]"],
+                  ["ladder", "Ladder", "L", "border-[#0ECB81]"],
+                  ["spread", "Spread", "S", "border-[#F0B90B]"],
+                  ["hedge", "Hedge", "H", "border-[#60A5FA]"],
+                ] as [TicketTab, string, string, string][]
+              ).map(([tab, label, keyHint, activeBorder]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  title={`${label} (${keyHint})`}
+                  onClick={() => setTicketTab(tab)}
+                  className={`pb-2 border-b-2 -mb-[1px] transition-colors cursor-pointer inline-flex items-center justify-center gap-1 ${
+                    ticketTab === tab
+                      ? `${activeBorder} text-[#EAECEF]`
+                      : "border-transparent text-[#687282] hover:text-[#EAECEF]"
+                  }`}
+                >
+                  <span>{label}</span>
+                  <span className="hidden xl:inline font-mono-num text-[9.5px] text-[#4B5565]">{keyHint}</span>
+                </button>
+              ))}
             </div>
 
-            {/* Event Market Input */}
+            {/* Event market input */}
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11.5px]">
-                <label htmlFor="t-market" className="text-[#848E9C]">Event Market</label>
+                <label htmlFor="t-market" className="text-[#848E9C]">Event market</label>
                 <span className="font-mono-num text-[#60A5FA]">
                   {(displayProb * 100).toFixed(1)}% YES
                 </span>
@@ -2460,7 +2608,7 @@ export default function TaperTerminalPage() {
                     <label htmlFor="t-trig" className="text-[#848E9C]">
                       Trigger when YES {selectedRule.triggerDirection === "AboveOrEqual" ? "≥" : "≤"}
                     </label>
-                    <span className="text-[#5E6673]">4-slot delay</span>
+                    <span className="font-mono-num text-[10.5px] text-[#5E6673]">↑ / ↓</span>
                   </div>
                   <div className="relative">
                     <input
@@ -2496,11 +2644,9 @@ export default function TaperTerminalPage() {
 
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11.5px]">
-                    <label htmlFor="t-size" className="text-[#848E9C]">Reduce Size</label>
+                    <label htmlFor="t-size" className="text-[#848E9C]">Reduce size</label>
                     <span className="font-mono-num text-[#5E6673]">
-                      {isUpdatingSelectedArmed
-                        ? `Edit cap ${editLimitForSelected} · ${freeBaseForMarket} ${assetTicker} left`
-                        : `Free ${freeBaseForMarket} / ${selectedRule.baseSize} ${assetTicker}`}
+                      Max {editLimitForSelected} {assetTicker}
                     </span>
                   </div>
                   <div className="relative">
@@ -2539,7 +2685,7 @@ export default function TaperTerminalPage() {
                     <button
                       type="button"
                       onClick={() => setTicketCutBase(liqShield.safeCutBase)}
-                      title="Solve exact minimum reduce-only cut to survive a 28% event crash without liquidation"
+                      title="Minimum cut to survive a −16% move without liquidation (R)"
                       className={`h-6 rounded-[4px] font-mono-num text-[11px] cursor-pointer ${
                         Math.abs(ticketCutBase - liqShield.safeCutBase) < 0.05
                           ? "bg-[#0ECB81]/20 border border-[#0ECB81]/50 text-[#0ECB81]"
@@ -2554,7 +2700,7 @@ export default function TaperTerminalPage() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label htmlFor="t-depth" className="text-[11.5px] text-[#848E9C]">
-                      Min Depth (USDG)
+                      Min liquidity ($)
                     </label>
                     <input
                       id="t-depth"
@@ -2568,7 +2714,7 @@ export default function TaperTerminalPage() {
                   </div>
                   <div className="space-y-1">
                     <label htmlFor="t-slip" className="text-[11.5px] text-[#848E9C]">
-                      Max Slip (%)
+                      Max slippage (%)
                     </label>
                     <input
                       id="t-slip"
@@ -2583,75 +2729,106 @@ export default function TaperTerminalPage() {
                   </div>
                 </div>
 
-                {/* V2 Power-User Guardrails: Permissionless Crank Bounty · Re-Entry Lockout · 2-Pool Copula */}
-                <div className="grid grid-cols-3 gap-1 font-mono-num text-[10.5px]">
+                {/* Collapsible Advanced Guardrails: Bounty · Re-Entry Lockout · 2-Pool Copula */}
+                <div className="space-y-1.5">
                   <button
                     type="button"
-                    onClick={() => setPermissionlessCrank((v) => !v)}
-                    title="Escrow 0.005 SOL lamport bounty in Policy PDA so any searcher can crank if keeper drops"
-                    className={`h-6 rounded-[4px] border transition-colors cursor-pointer ${
-                      permissionlessCrank
-                        ? "bg-[#0ECB81]/12 border-[#0ECB81]/45 text-[#0ECB81]"
-                        : "bg-[#141821] border-[#202634] text-[#687282] hover:text-[#EAECEF]"
-                    }`}
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="w-full flex items-center justify-between text-[11px] text-[#687282] hover:text-[#EAECEF] cursor-pointer"
                   >
-                    Bounty 0.005◎
+                    <span>Advanced guardrails</span>
+                    <span className="font-mono-num text-[10.5px]">
+                      {[
+                        permissionlessCrank ? "Bounty" : null,
+                        reentryLockout ? "Lockout" : null,
+                        copulaEnabled ? "Copula" : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "Off"}{" "}
+                      {showAdvanced ? "▴" : "▾"}
+                    </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setReentryLockout((v) => !v)}
-                    title="Atomically cancel resting Drift perp bids/asks on cut so resting orders cannot refill exposure"
-                    className={`h-6 rounded-[4px] border transition-colors cursor-pointer ${
-                      reentryLockout
-                        ? "bg-[#0ECB81]/12 border-[#0ECB81]/45 text-[#0ECB81]"
-                        : "bg-[#141821] border-[#202634] text-[#687282] hover:text-[#EAECEF]"
-                    }`}
-                  >
-                    Lockout
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCopulaEnabled((v) => !v)}
-                    title="2-Pool Gaussian Copula composite trigger Phi_2(z1, z2; rho) with independent depth gates"
-                    className={`h-6 rounded-[4px] border transition-colors cursor-pointer ${
-                      copulaEnabled
-                        ? "bg-[#60A5FA]/15 border-[#60A5FA]/50 text-[#60A5FA]"
-                        : "bg-[#141821] border-[#202634] text-[#687282] hover:text-[#EAECEF]"
-                    }`}
-                  >
-                    Copula 2×
-                  </button>
-                </div>
 
-                {copulaEnabled && (
-                  <div className="p-2 rounded-[5px] bg-[#12161E] border border-[#60A5FA]/35 space-y-1.5 text-[11px] font-mono-num">
-                    <div className="flex items-center justify-between">
-                      <span className="font-sans text-[#848E9C]">2nd Pool: CPI ≥ 3.1%</span>
-                      <span className="text-[#60A5FA]">
-                        Joint Φ₂ {(copulaJointProb * 100).toFixed(1)}%
-                      </span>
+                  {showAdvanced && (
+                    <div className="p-2 rounded-[5px] bg-[#12161E] border border-[#1E2533] space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#9EA7B5]" title="Escrow 0.005 SOL so any keeper can execute">
+                          Keeper bounty (0.005 SOL)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPermissionlessCrank((v) => !v)}
+                          className={`px-2 py-0.5 rounded font-mono-num text-[10px] border cursor-pointer ${
+                            permissionlessCrank
+                              ? "bg-[#0ECB81]/15 border-[#0ECB81]/45 text-[#0ECB81]"
+                              : "bg-[#141821] border-[#232936] text-[#687282]"
+                          }`}
+                        >
+                          {permissionlessCrank ? "On" : "Off"}
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#9EA7B5]" title="Cancel resting Drift orders when trigger fires">
+                          Cancel resting orders
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReentryLockout((v) => !v)}
+                          className={`px-2 py-0.5 rounded font-mono-num text-[10px] border cursor-pointer ${
+                            reentryLockout
+                              ? "bg-[#0ECB81]/15 border-[#0ECB81]/45 text-[#0ECB81]"
+                              : "bg-[#141821] border-[#232936] text-[#687282]"
+                          }`}
+                        >
+                          {reentryLockout ? "On" : "Off"}
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#9EA7B5]" title="Require joint probability across two pm-AMM pools">
+                          2-pool copula trigger
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCopulaEnabled((v) => !v)}
+                          className={`px-2 py-0.5 rounded font-mono-num text-[10px] border cursor-pointer ${
+                            copulaEnabled
+                              ? "bg-[#60A5FA]/15 border-[#60A5FA]/50 text-[#60A5FA]"
+                              : "bg-[#141821] border-[#232936] text-[#687282]"
+                          }`}
+                        >
+                          {copulaEnabled ? "On" : "Off"}
+                        </button>
+                      </div>
+                      {copulaEnabled && (
+                        <div className="pt-1.5 border-t border-[#1C222E] space-y-1 font-mono-num">
+                          <div className="flex items-center justify-between text-[10.5px]">
+                            <span className="font-sans text-[#848E9C]">2nd pool: CPI ≥ 3.1%</span>
+                            <span className="text-[#60A5FA]">Joint {(copulaJointProb * 100).toFixed(1)}%</span>
+                          </div>
+                          <div className="flex items-center gap-2 text-[10.5px] text-[#687282]">
+                            <span>ρ={copulaCorr >= 0 ? "+" : ""}{copulaCorr.toFixed(2)}</span>
+                            <input
+                              type="range"
+                              min={-0.9}
+                              max={0.9}
+                              step={0.05}
+                              value={copulaCorr}
+                              onChange={(e) => setCopulaCorr(Number(e.target.value))}
+                              className="flex-1"
+                            />
+                            <span>P₂ {Math.round(copulaSecondProb * 100)}%</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex items-center gap-2 text-[10.5px] text-[#687282]">
-                      <span>ρ={copulaCorr >= 0 ? "+" : ""}{copulaCorr.toFixed(2)}</span>
-                      <input
-                        type="range"
-                        min={-0.9}
-                        max={0.9}
-                        step={0.05}
-                        value={copulaCorr}
-                        onChange={(e) => setCopulaCorr(Number(e.target.value))}
-                        className="flex-1"
-                      />
-                      <span>P₂ {Math.round(copulaSecondProb * 100)}%</span>
-                    </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </>
             ) : ticketTab === "ladder" ? (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-[11px] text-[#848E9C]">
-                  <span>Gaussian V(P)-Weighted Tranches</span>
-                  <span className="font-mono-num text-[#0ECB81]">1 Atomic Tx</span>
+                  <span>Step-down cuts</span>
+                  <span className="font-mono-num text-[#0ECB81]">1 transaction</span>
                 </div>
                 <div className="space-y-1.5 font-mono-num text-[11.5px]">
                   {gaussianLadder.map((rung) => (
@@ -2662,7 +2839,7 @@ export default function TaperTerminalPage() {
                       <div>
                         <span className="text-[#EAECEF] font-semibold">{rung.label}</span>{" "}
                         <span className="text-[#60A5FA]">≥{rung.probPct}%</span>{" "}
-                        <span className="text-[#5E6673]">({rung.weightPct}% φ)</span>
+                        <span className="text-[#5E6673]">({rung.weightPct}%)</span>
                       </div>
                       <div className="text-right">
                         <span className="text-[#EAECEF]">
@@ -2675,17 +2852,21 @@ export default function TaperTerminalPage() {
                   ))}
                 </div>
                 <div className="text-[11px] text-[#687282]">
-                  Bundles Drift delegate + 3 Policy PDAs (tranches 0, 1, 2) weighted by PREDICT pm-AMM depth.
+                  Arms three depth-weighted reduce-only triggers in one transaction.
                 </div>
               </div>
             ) : (
               <div className="space-y-2.5">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11.5px]">
-                    <label htmlFor="h-spend" className="text-[#848E9C]">Hedge Spend (USDG)</label>
-                    <span className="font-mono-num text-[#5E6673]">
-                      Rec {fmtUsd(breakdown.recommendedSpendUsdg)}
-                    </span>
+                    <label htmlFor="h-spend" className="text-[#848E9C]">Hedge spend ($)</label>
+                    <button
+                      type="button"
+                      onClick={() => setHedgeSpendUsdg(Math.round(breakdown.recommendedSpendUsdg))}
+                      className="font-mono-num text-[#60A5FA] hover:underline cursor-pointer"
+                    >
+                      Suggested {fmtUsd(breakdown.recommendedSpendUsdg)}
+                    </button>
                   </div>
                   <input
                     id="h-spend"
@@ -2715,12 +2896,7 @@ export default function TaperTerminalPage() {
                 </div>
                 <div className="p-2.5 rounded-[5px] bg-[#141821] border border-[#1E232D] space-y-1.5 text-[11px] text-[#848E9C]">
                   <div>
-                    V4 Atomic CPI:{" "}
-                    <span className="font-mono-num text-[#EAECEF]">
-                      execute_pm_amm_auto_hedge
-                    </span>{" "}
-                    (<span className="font-mono-num">buy_outcome_tokens + swap</span>) gated by Gaussian depth +{" "}
-                    <span className="font-mono-num text-[#0ECB81]">min_total_yes_out</span>.
+                    Buys YES outcome tokens on-chain up to your depth and minimum output limits.
                   </div>
                   <div className="flex items-center justify-between font-mono-num text-[10.5px] pt-1 border-t border-[#1E2533]">
                     <span className="text-[#848E9C]">
@@ -2737,7 +2913,11 @@ export default function TaperTerminalPage() {
                       type="button"
                       onClick={async () => {
                         const bal = devnetState?.delegateTokenBalances;
-                        if (connected && publicKey && sendTransaction && bal?.yesMint && bal.yes > 0) {
+                        if (connected && publicKey && sendTransaction) {
+                          if (!bal?.yesMint || bal.yes <= 0) {
+                            setNotice({ kind: "warn", text: "No YES balance available in your Delegate PDA to reclaim." });
+                            return;
+                          }
                           try {
                             const yesMintPk = new PublicKey(bal.yesMint);
                             const delPda = deriveDelegatePda(publicKey, 0);
@@ -2749,13 +2929,20 @@ export default function TaperTerminalPage() {
                               amount: BigInt(Math.floor(bal.yes * 1e6)),
                             });
                             const sig = await sendTransaction(new Transaction().add(ix), connection);
-                            setNotice({ kind: "ok", text: `Reclaimed ${bal.yes.toFixed(2)} YES tokens via V4 reclaim_delegate_tokens (${sig.slice(0, 8)}…).` });
+                            await refreshDevnetState(true);
+                            setNotice({ kind: "ok", text: `Reclaimed ${bal.yes.toFixed(2)} YES (${sig.slice(0, 8)}…).` });
                             return;
-                          } catch {}
+                          } catch (err: any) {
+                            setNotice({
+                              kind: "warn",
+                              text: err?.message ? `Reclaim failed: ${err.message}` : "Reclaim transaction rejected by wallet.",
+                            });
+                            return;
+                          }
                         }
                         setNotice({
                           kind: "ok",
-                          text: "V4 reclaim_delegate_tokens verified live on Devnet (+68.86 YES reclaimed: tx epd65JrY…XpyKen). Connect Devnet wallet with YES balance in Delegate PDA to broadcast.",
+                          text: "Connect a Devnet wallet with YES balance in its Delegate PDA to reclaim.",
                         });
                       }}
                       className="px-2 py-0.5 rounded bg-[#182030] border border-[#2B3750] text-[#60A5FA] hover:border-[#60A5FA] cursor-pointer"
@@ -2770,7 +2957,7 @@ export default function TaperTerminalPage() {
                       rel="noreferrer"
                       className="text-[#0ECB81] hover:underline"
                     >
-                      Live Devnet CPI (+68.86 YES) ↗
+                      Devnet hedge tx (+68.86 YES) ↗
                     </a>
                     <a
                       href="https://explorer.solana.com/tx/epd65JrYzFJMxhniT5xbhtTedi9Ew7ArPACJq7fXyP2HpGe8KvSb4ktRzd4VGQ3VUQmXN9eJ1P2rN4413XpyKen?cluster=devnet"
@@ -2778,7 +2965,7 @@ export default function TaperTerminalPage() {
                       rel="noreferrer"
                       className="text-[#60A5FA] hover:underline"
                     >
-                      Proof Reclaim Tx ↗
+                      Devnet reclaim tx ↗
                     </a>
                   </div>
                 </div>
@@ -2829,14 +3016,14 @@ export default function TaperTerminalPage() {
               ) : (
                 <>
                   <div className="flex justify-between">
-                    <span className="text-[#848E9C] font-sans">Reduce Notional</span>
+                    <span className="text-[#848E9C] font-sans">Reduce</span>
                     <span className="text-[#EAECEF]">
                       {reduceSign}
                       {ticketCutBase} {assetTicker} ({fmtUsd(cutNotionalUsd)})
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#848E9C] font-sans">Position After</span>
+                    <span className="text-[#848E9C] font-sans">Position after</span>
                     <span className="text-[#EAECEF]">
                       {selectedRule.side === "Long" ? "+" : "-"}
                       {selectedRule.baseSize} → {selectedRule.side === "Long" ? "+" : "-"}
@@ -2844,54 +3031,51 @@ export default function TaperTerminalPage() {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#848E9C] font-sans">Liq. Shield (vs Cash)</span>
+                    <span className="text-[#848E9C] font-sans">Liquidation price</span>
                     <span className="text-[#0ECB81]">
-                      ${fmtPrice(selectedRule.liqPrice)}→${fmtPrice(liqShield.liqPriceAfter)}{" "}
-                      <span className="text-[#687282]">(+${liqShield.cashCallUsdcToSurvive} eq.)</span>
+                      ${fmtPrice(selectedRule.liqPrice)} → ${fmtPrice(liqShield.liqPriceAfter)}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[#848E9C] font-sans">Depth Now / @{ticketTriggerPct}%</span>
-                    <span className="inline-flex items-center gap-1.5">
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ backgroundColor: triggerDepthPasses ? "#0ECB81" : "#F6465D" }}
-                      />
-                      <span className={triggerDepthPasses ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                        ${breakdown.currentDepthUsdg.toFixed(0)} → ${estDepthAtTriggerUsdg.toFixed(0)}{" "}
-                        <span className="text-[#687282]">(≥${ticketMinDepth})</span>
-                      </span>
-                    </span>
-                  </div>
-                  {ticketTab === "protect" ? (
-                    <>
+                  <button
+                    type="button"
+                    onClick={() => setShowSummaryDetails((v) => !v)}
+                    className="w-full pt-0.5 flex items-center justify-between text-[11px] font-sans text-[#5E6673] hover:text-[#9EA7B5] cursor-pointer"
+                  >
+                    <span>{showSummaryDetails ? "Hide details" : "More details"}</span>
+                    <span>{showSummaryDetails ? "▴" : "▾"}</span>
+                  </button>
+                  {showSummaryDetails && (
+                    <div className="space-y-1 pt-1 border-t border-[#181C25] text-[11px]">
                       <div className="flex justify-between">
-                        <span className="text-[#848E9C] font-sans">
-                          Sleeve EV (Put)
+                        <span className="text-[#687282] font-sans">Depth @{ticketTriggerPct}%</span>
+                        <span className={triggerDepthPasses ? "text-[#0ECB81]" : "text-[#F6465D]"}>
+                          ${estDepthAtTriggerUsdg.toFixed(0)} (min ${ticketMinDepth})
                         </span>
-                        <span className={protectionEv.isPositiveEv ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                          {fmtUsd(protectionEv.netEvUsd, true)}{" "}
-                          <span className="text-[#687282]">
-                            (+${protectionEv.expectedDrawdownSavedUsd.toFixed(0)} / -${protectionEv.expectedRegretCostUsd.toFixed(0)})
+                      </div>
+                      {ticketTab === "protect" ? (
+                        <>
+                          <div className="flex justify-between">
+                            <span className="text-[#687282] font-sans">Expected value</span>
+                            <span className={protectionEv.isPositiveEv ? "text-[#0ECB81]" : "text-[#F6465D]"}>
+                              {fmtUsd(protectionEv.netEvUsd, true)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-[#687282] font-sans">
+                              −{Math.round(selectedRule.adverseMovePct * 100)}% shock P&amp;L
+                            </span>
+                            <span className="text-[#F6465D]">-{fmtUsd(postCutShockUsd)}</span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between">
+                          <span className="text-[#687282] font-sans">Net shock w/ YES</span>
+                          <span className="text-[#F6465D]">
+                            -{fmtUsd(Math.max(0, postCutShockUsd - hedgeNetPayoutUsd))}{" "}
+                            <span className="text-[#60A5FA]">(+{fmtUsd(hedgeNetPayoutUsd)})</span>
                           </span>
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[#848E9C] font-sans">
-                          Est. Shock P&L (-{Math.round(selectedRule.adverseMovePct * 100)}%, {remainingBaseAfterCut} {assetTicker})
-                        </span>
-                        <span className="text-[#F6465D]">-{fmtUsd(postCutShockUsd)}</span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="flex justify-between">
-                      <span className="text-[#848E9C] font-sans">
-                        Net Shock P&L ({remainingBaseAfterCut} {assetTicker} w/ YES)
-                      </span>
-                      <span className="text-[#F6465D]">
-                        -{fmtUsd(Math.max(0, postCutShockUsd - hedgeNetPayoutUsd))}{" "}
-                        <span className="text-[#60A5FA]">(+{fmtUsd(hedgeNetPayoutUsd)})</span>
-                      </span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </>
@@ -2900,20 +3084,25 @@ export default function TaperTerminalPage() {
 
             <button
               type="submit"
-              className={`w-full h-9 rounded-[6px] text-[13px] font-semibold transition-colors cursor-pointer ${
+              className={`w-full h-9 rounded-[6px] text-[13px] font-semibold transition-colors cursor-pointer flex items-center justify-center gap-2 ${
                 ticketTab === "hedge"
                   ? "bg-[#3B82F6] hover:bg-[#60A5FA] text-[#0B0D11]"
                   : "bg-[#0ECB81] hover:bg-[#12DF8F] text-[#0B0D11]"
               }`}
             >
-              {ticketTab === "protect"
-                ? isUpdatingSelectedArmed
-                  ? `Update ${selectedRule.trancheLabel} Trigger`
-                  : "Arm Reduce-Only Trigger"
-                : ticketTab === "ladder"
-                ? "Arm 3-Tranche Ladder (1 Tx)"
-                  : "Buy YES Hedge"}
-                </button>
+              <span>
+                {ticketTab === "protect"
+                  ? isUpdatingSelectedArmed
+                    ? "Update trigger"
+                    : "Arm trigger"
+                  : ticketTab === "ladder"
+                  ? "Arm 3-step ladder"
+                  : "Buy YES hedge"}
+              </span>
+              <span className="font-mono-num text-[10.5px] opacity-65">
+                {isMac ? "⌘↵" : "Ctrl ↵"}
+              </span>
+            </button>
               </>
             )}
           </form>
@@ -2921,9 +3110,9 @@ export default function TaperTerminalPage() {
           {/* Lower Right Panel: Live PREDICT pm-AMM Depth Ladder + Guardrails + Active Bound Pool */}
           <div className="p-3.5 flex-1 min-h-0 flex flex-col justify-between gap-2.5 overflow-hidden">
             <div className="flex flex-col gap-1.5 flex-1 min-h-0">
-              <div className="flex items-center justify-between gap-2 text-[10.5px] uppercase tracking-[0.04em] text-[#687282] shrink-0 whitespace-nowrap">
-                <span>pm-AMM Depth</span>
-                <span className="font-mono-num normal-case">Devnet · Min ${ticketMinDepth}</span>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[#687282] shrink-0 whitespace-nowrap">
+                <span className="font-medium text-[#848E9C]">pm-AMM depth</span>
+                <span className="font-mono-num">Devnet · min ${ticketMinDepth}</span>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 font-mono-num text-[11.5px]">
                 {depthLadder.map((row) => (
@@ -2968,82 +3157,10 @@ export default function TaperTerminalPage() {
                 ))}
               </div>
             </div>
-
-            {/* Compact On-Chain Delegate Guardrails (shown cleanly on >=960px viewports — zero 900px crowding) */}
-            <div className="hidden [@media(min-height:960px)]:block pt-2 border-t border-[#1A1F29] space-y-1 text-[11px] font-mono-num shrink-0">
-              <div className="flex justify-between">
-                <span className="text-[#687282] font-sans">Authority</span>
-                <span className="text-[#EAECEF]">Reduce-Only PDA</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#687282] font-sans">Quote Gate</span>
-                <span className="text-[#EAECEF]">Fresh quote pre-submit</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-[#687282] font-sans">Oracle Cap</span>
-                <span className="text-[#EAECEF]">Pyth ±{ticketSlippagePct.toFixed(1)}% · 4-slot arm</span>
-              </div>
-            </div>
-
-            {/* Bound Active Event pm-AMM Pool Telemetry (shown on >=1040px viewports — 100% bound to active trigger) */}
-            <div className="hidden [@media(min-height:1040px)]:block pt-2.5 border-t border-[#1A1F29] space-y-1.5 shrink-0">
-              <div className="flex items-center justify-between text-[10.5px] uppercase tracking-[0.04em] text-[#687282]">
-                <span>Bound pm-AMM Pool</span>
-                <span className="font-mono-num normal-case text-[#0ECB81]">Devnet · Verified</span>
-              </div>
-              <div className="p-2.5 rounded-[5px] bg-[#12161E] border border-[#1B202C] space-y-1.5 text-[11px] font-mono-num">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#EAECEF] font-sans font-medium truncate">{selectedRule.shortEvent}</span>
-                  <span className="text-[#60A5FA] shrink-0">{(displayProb * 100).toFixed(1)}% YES</span>
-                </div>
-                <div className="flex justify-between text-[#848E9C]">
-                  <span className="font-sans text-[#687282]">Pool (Devnet)</span>
-                  <span>
-                    {selectedRule.pmAmmPoolAddress.slice(0, 6)}…{selectedRule.pmAmmPoolAddress.slice(-4)}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[#848E9C]">
-                  <span className="font-sans text-[#687282]">Gaussian L / Collateral</span>
-                  <span>
-                    ${effectiveL.toLocaleString()} / ${selectedRule.poolCollateralUsdg.toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex justify-between text-[#848E9C]">
-                  <span className="font-sans text-[#687282]">Depth Now / @{ticketTriggerPct}%</span>
-                  <span className={triggerDepthPasses ? "text-[#0ECB81]" : "text-[#F6465D]"}>
-                    ${breakdown.currentDepthUsdg.toFixed(0)} / ${estDepthAtTriggerUsdg.toFixed(0)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setBottomTab("depth")}
-                  className="w-full pt-1.5 mt-1 border-t border-[#1C222E] flex items-center justify-between text-[10.5px] text-[#848E9C] hover:text-[#EAECEF] cursor-pointer"
-                >
-                  <span className="font-sans">Inspect Gaussian Depth Curve</span>
-                  <span className="text-[#60A5FA]">
-                    {telemetry.devnetPools?.length || 6} Devnet pools →
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-[#1E232D] flex items-center justify-between text-[11.5px] shrink-0">
-              <span className="font-mono-num text-[#5E6673]">
-                PDA {activePdas.policyPda.slice(0, 8)}…
-              </span>
-              <button
-                type="button"
-                onClick={handleRevokeAll}
-                className="text-[#848E9C] hover:text-[#F6465D] transition-colors cursor-pointer"
-              >
-                Revoke All
-              </button>
-            </div>
           </div>
         </aside>
       </main>
 
-      {/* Power-User Desk Command Bar (Cmd+K / Ctrl+K / '/') + Live Any-Wallet Devnet PDA Inspector */}
       <DeskCommandBar
         open={cmdOpen}
         cmdInput={cmdInput}
@@ -3053,7 +3170,29 @@ export default function TaperTerminalPage() {
         inspectedWallet={inspectedWallet}
         displayProb={displayProb}
         polymarketRef={telemetry.polymarketRef}
+        isMac={isMac}
       />
+
+      <KeyboardShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+        isMac={isMac}
+      />
+
+      {contractsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setContractsOpen(false)}
+        >
+          <div className="w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
+            <DevnetProofDrawer
+              delegatePda={activePdas.delegatePda}
+              policyPda={activePdas.policyPda}
+              onClose={() => setContractsOpen(false)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

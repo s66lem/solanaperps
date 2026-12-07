@@ -66,6 +66,7 @@ export interface HistoricalBacktestResult {
 
 const VALID_PRODUCTS = new Set(["SOL-USD", "BTC-USD", "ETH-USD"]);
 const cache = new Map<string, { at: number; data: HistoricalBacktestResult }>();
+const barsCache = new Map<string, { at: number; bars: OhlcvBar[] }>();
 
 function gaussianCdf(z: number): number {
   const neg = z < 0;
@@ -357,23 +358,30 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const res = await fetch(
-      `https://api.exchange.coinbase.com/products/${product}/candles?granularity=21600`,
-      {
-        headers: { "User-Agent": "Taper-Backtest/1.0" },
-        signal: AbortSignal.timeout(5000),
-        cache: "no-store",
+    let bars: OhlcvBar[];
+    const barHit = barsCache.get(product);
+    if (barHit && Date.now() - barHit.at < 180_000) {
+      bars = barHit.bars;
+    } else {
+      const res = await fetch(
+        `https://api.exchange.coinbase.com/products/${product}/candles?granularity=21600`,
+        {
+          headers: { "User-Agent": "Taper-Backtest/1.0" },
+          signal: AbortSignal.timeout(5000),
+          cache: "no-store",
+        }
+      );
+      if (!res.ok) throw new Error(`Exchange API ${res.status}`);
+      const rows: [number, number, number, number, number, number][] = await res.json();
+      if (!Array.isArray(rows) || rows.length < 40) {
+        throw new Error("Insufficient historical OHLCV bars");
       }
-    );
-    if (!res.ok) throw new Error(`Exchange API ${res.status}`);
-    const rows: [number, number, number, number, number, number][] = await res.json();
-    if (!Array.isArray(rows) || rows.length < 40) {
-      throw new Error("Insufficient historical OHLCV bars");
+      bars = rows
+        .slice(0, 350)
+        .reverse()
+        .map(([ts, low, high, open, close, volume]) => ({ ts, low, high, open, close, volume }));
+      barsCache.set(product, { at: Date.now(), bars });
     }
-    const bars: OhlcvBar[] = rows
-      .slice(0, 350)
-      .reverse()
-      .map(([ts, low, high, open, close, volume]) => ({ ts, low, high, open, close, volume }));
 
     const result = runRealOhlcvBacktest(product, bars, leverage);
     cache.set(key, { at: Date.now(), data: result });

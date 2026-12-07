@@ -280,7 +280,7 @@ async function main() {
       const [poolInfo, policyAccounts] = await Promise.all([
         devnetConn.getAccountInfo(poolPk),
         devnetConn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID, {
-          filters: [{ dataSize: 236 }],
+          filters: [{ memcmp: { offset: 0, bytes: "UE5PcJQ6Zn5" } }],
         }),
       ]);
       state.activeDevnetPolicies = policyAccounts.length;

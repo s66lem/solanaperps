@@ -210,7 +210,9 @@ function decodeDriftUserPositions(data: Buffer | undefined): {
   return { perpPositions, usdcSpotBalance: Number(usdcSpotBalance.toFixed(2)) };
 }
 
-let cachedPayload: { key: string; ts: number; data: unknown } | null = null;
+const walletCache = new Map<string, { ts: number; data: unknown }>();
+let cachedFomcMints: { yesMint: PublicKey; collMint: PublicKey } | null = null;
+const devnetConn = new Connection(DEVNET_RPC, "confirmed");
 
 export async function GET(req: NextRequest) {
   try {
@@ -222,11 +224,13 @@ export async function GET(req: NextRequest) {
       "Cache-Control": "public, s-maxage=10, stale-while-revalidate=30",
     };
 
-    if (cachedPayload && cachedPayload.key === ownerStr && Date.now() - cachedPayload.ts < 15_000) {
-      return NextResponse.json(cachedPayload.data, { headers: cacheHeaders });
+    const bypassCache = searchParams.get("fresh") === "1";
+    const hit = walletCache.get(ownerStr);
+    if (!bypassCache && hit && Date.now() - hit.ts < 15_000) {
+      return NextResponse.json(hit.data, { headers: cacheHeaders });
     }
 
-    const conn = new Connection(DEVNET_RPC, "confirmed");
+    const conn = devnetConn;
     const subBuf = Buffer.alloc(2);
     subBuf.writeUInt16LE(0);
     const [driftUserPda] = PublicKey.findProgramAddressSync(
@@ -238,43 +242,45 @@ export async function GET(req: NextRequest) {
       POLICY_GUARDIAN_PROGRAM_ID
     );
 
-    const [driftInfo, fomcPoolInfo, rawPolicies] = await Promise.all([
-      conn.getAccountInfo(driftUserPda),
-      conn.getAccountInfo(DEEP_FOMC_POOL),
-      conn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID, {
-        filters: [{ memcmp: { offset: 8, bytes: ownerPk.toBase58() } }],
-      }),
-    ]);
-
-    let delegateTokenBalances: { usdg: number; yes: number; yesMint: string | null; collateralMint: string | null } = {
-      usdg: 0,
-      yes: 0,
-      yesMint: null,
-      collateralMint: null,
-    };
-    try {
+    if (!cachedFomcMints) {
+      const fomcPoolInfo = await conn.getAccountInfo(DEEP_FOMC_POOL);
       if (fomcPoolInfo && fomcPoolInfo.data.length >= 136) {
         const yesRes = new PublicKey(fomcPoolInfo.data.subarray(40, 72));
         const collRes = new PublicKey(fomcPoolInfo.data.subarray(104, 136));
         const [yesResInfo, collResInfo] = await conn.getMultipleAccountsInfo([yesRes, collRes]);
         if (yesResInfo && collResInfo && yesResInfo.data.length >= 32 && collResInfo.data.length >= 32) {
-          const yesMint = new PublicKey(yesResInfo.data.subarray(0, 32));
-          const collMint = new PublicKey(collResInfo.data.subarray(0, 32));
-          const [delCollInfo, delYesInfo] = await conn.getMultipleAccountsInfo([
-            deriveAta(expectedDelegatePda, collMint),
-            deriveAta(expectedDelegatePda, yesMint),
-          ]);
-          delegateTokenBalances = {
-            usdg: delCollInfo && delCollInfo.data.length >= 72 ? Number(delCollInfo.data.readBigUInt64LE(64)) / 1e6 : 0,
-            yes: delYesInfo && delYesInfo.data.length >= 72 ? Number(delYesInfo.data.readBigUInt64LE(64)) / 1e6 : 0,
-            yesMint: yesMint.toBase58(),
-            collateralMint: collMint.toBase58(),
+          cachedFomcMints = {
+            yesMint: new PublicKey(yesResInfo.data.subarray(0, 32)),
+            collMint: new PublicKey(collResInfo.data.subarray(0, 32)),
           };
         }
       }
-    } catch {
-      // non-fatal
     }
+
+    const batchedKeys = cachedFomcMints
+      ? [
+          driftUserPda,
+          deriveAta(expectedDelegatePda, cachedFomcMints.collMint),
+          deriveAta(expectedDelegatePda, cachedFomcMints.yesMint),
+        ]
+      : [driftUserPda];
+
+    const [batchedInfos, rawPolicies] = await Promise.all([
+      conn.getMultipleAccountsInfo(batchedKeys),
+      conn.getProgramAccounts(POLICY_GUARDIAN_PROGRAM_ID, {
+        filters: [{ memcmp: { offset: 8, bytes: ownerPk.toBase58() } }],
+      }),
+    ]);
+
+    const driftInfo = batchedInfos[0];
+    const delCollInfo = batchedInfos[1];
+    const delYesInfo = batchedInfos[2];
+    const delegateTokenBalances: { usdg: number; yes: number; yesMint: string | null; collateralMint: string | null } = {
+      usdg: delCollInfo && delCollInfo.data.length >= 72 ? Number(delCollInfo.data.readBigUInt64LE(64)) / 1e6 : 0,
+      yes: delYesInfo && delYesInfo.data.length >= 72 ? Number(delYesInfo.data.readBigUInt64LE(64)) / 1e6 : 0,
+      yesMint: cachedFomcMints?.yesMint.toBase58() ?? null,
+      collateralMint: cachedFomcMints?.collMint.toBase58() ?? null,
+    };
 
     const onChainDelegate =
       driftInfo && driftInfo.data.length >= 72
@@ -305,7 +311,11 @@ export async function GET(req: NextRequest) {
       fetchedAt: Date.now(),
     };
 
-    cachedPayload = { key: ownerStr, ts: Date.now(), data: payload };
+    if (walletCache.size >= 32) {
+      const oldest = walletCache.keys().next().value;
+      if (oldest) walletCache.delete(oldest);
+    }
+    walletCache.set(ownerStr, { ts: Date.now(), data: payload });
     return NextResponse.json(payload, { headers: cacheHeaders });
   } catch (err: any) {
     return NextResponse.json(

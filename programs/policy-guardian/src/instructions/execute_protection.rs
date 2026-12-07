@@ -11,7 +11,7 @@ use crate::drift::{
     DriftPositionDirection, DRIFT_SUCCESS_CONDITION_PARTIAL_FILL,
 };
 use crate::errors::PolicyGuardianError;
-use crate::pm_amm::{gaussian_bivariate_cdf, parse_pm_amm_pool, parse_token_account_amount};
+use crate::pm_amm::{gaussian_bivariate_cdf_with_marginals, parse_pm_amm_pool, parse_token_account_amount};
 use crate::state::{PolicyExecuted, ProtectionPolicy, TriggerDirection};
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug)]
@@ -264,9 +264,11 @@ pub fn handler<'info>(
                 PolicyGuardianError::InsufficientExecutableDepth
             );
 
-            let joint_fp = gaussian_bivariate_cdf(
+            let joint_fp = gaussian_bivariate_cdf_with_marginals(
                 pm_quote.z_score,
                 sec_quote.z_score,
+                pm_quote.cdf_fp,
+                sec_quote.cdf_fp,
                 policy.copula_corr_bps,
             )?;
             let joint_bps = ((joint_fp

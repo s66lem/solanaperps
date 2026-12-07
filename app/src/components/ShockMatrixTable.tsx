@@ -32,17 +32,17 @@ export function ShockMatrixTable({
     <div className="rounded-[5px] bg-[#0E1117] border border-[#1E232D] overflow-hidden font-mono-num text-[10.5px]">
       <div className="px-2.5 py-1 border-b border-[#181C25] flex items-center justify-between text-[10px] text-[#687282]">
         <span className="font-sans uppercase tracking-[0.04em] text-[#848E9C]">
-          Adverse Shock Matrix ({side})
+          Adverse shock matrix ({side})
         </span>
-        <span>Unprotected vs Taper vs V4 Auto-Hedge</span>
+        <span>Unprotected vs Taper vs auto-hedge</span>
       </div>
       <table className="w-full text-right">
         <thead>
           <tr className="text-[#5E6673] border-b border-[#161A23]">
             <th className="py-1 px-2 text-left font-normal">Shock</th>
             <th className="py-1 px-2 font-normal">Unprotected</th>
-            <th className="py-1 px-2 font-normal">Taper Cut</th>
-            <th className="py-1 px-2 font-normal text-[#0ECB81]">+V4 Hedge</th>
+            <th className="py-1 px-2 font-normal">Taper cut</th>
+            <th className="py-1 px-2 font-normal text-[#0ECB81]">+Auto-hedge</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-[#151922]">

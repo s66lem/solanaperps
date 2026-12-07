@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface CandlePoint {
   tsSec?: number;
@@ -152,9 +152,22 @@ function ChartCanvas({
     Math.abs(entryY - markY) >= 22 &&
     (!showSeparateSpot || Math.abs(entryY - spotY) >= 22);
 
-  // Uniform price tick intervals with >=22px collision culling around MARK/ENTRY pills
-  const tickFracs = compact ? [0.06, 0.36, 0.66, 0.96] : [0.05, 0.275, 0.5, 0.725, 0.95];
-  const priceTicks = tickFracs.map((t) => maxP - t * (maxP - minP));
+  // Clean round price ticks (e.g. $54, $56, $58, $60, $62) instead of fractional samples
+  const priceTicks = useMemo(() => {
+    const span = Math.max(1e-6, maxP - minP);
+    const targetCount = compact ? 4 : 5;
+    const rawStep = span / targetCount;
+    const pow10 = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / pow10;
+    const niceMult = norm <= 1.2 ? 1 : norm <= 2.4 ? 2 : norm <= 5.5 ? 5 : 10;
+    const step = niceMult * pow10;
+    const first = Math.ceil(minP / step) * step;
+    const out: number[] = [];
+    for (let v = first; v <= maxP - step * 0.15; v += step) {
+      out.push(Number(v.toFixed(4)));
+    }
+    return out.length >= 2 ? out.reverse() : [maxP, (maxP + minP) / 2, minP];
+  }, [minP, maxP, compact]);
 
   // 4 evenly-spaced probability gridlines so midpoint (e.g. 50%) always displays cleanly
   const probSpan = probMax - probMin;
@@ -380,7 +393,7 @@ function ChartCanvas({
         PYTH {fmtAxisPrice(oracleMarkPrice)}
       </text>
 
-      {/* Synchronized Sub-Pane: PREDICT pm-AMM YES Probability (flat graphite, clean dashed trigger line) */}
+      {/* Synchronized Sub-Pane: YES Probability */}
       <line x1={0} y1={splitY} x2={W} y2={splitY} stroke="#1E232D" strokeWidth="1" />
       <text
         x={padL + 4}
@@ -390,9 +403,7 @@ function ChartCanvas({
         fontWeight="500"
         fontFamily="var(--font-mono), monospace"
       >
-        {compact
-          ? `pm-AMM YES (${Math.round(probMin * 100)}–${Math.round(probMax * 100)}%)`
-          : `PREDICT pm-AMM YES PROBABILITY · SCALE ${Math.round(probMin * 100)}%–${Math.round(probMax * 100)}%`}
+        YES probability
       </text>
 
       {probTicks.map((p) => {
@@ -524,29 +535,32 @@ function ChartCanvas({
   );
 }
 
-export function TaperChartSvg({
+export const TaperChartSvg = React.memo(function TaperChartSvg({
   candles,
   entryPrice,
   oracleMarkPrice,
   triggerProb,
   direction,
   timeframe,
-  sourceLabel = "Solana DEX (Orca)",
+  sourceLabel = "Solana DEX",
   activeIndex,
   onSelectIndex,
 }: TaperChartSvgProps) {
-  const [hoverDeskIdx, setHoverDeskIdx] = useState<number | null>(null);
-  const [hoverMobIdx, setHoverMobIdx] = useState<number | null>(null);
-  const deskBoxRef = useRef<HTMLDivElement | null>(null);
-  const [deskSize, setDeskSize] = useState<{ w: number; h: number }>({ w: 1080, h: 430 });
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({ w: 1080, h: 430 });
 
   useEffect(() => {
-    const el = deskBoxRef.current;
+    const el = boxRef.current;
     if (!el) return;
     const update = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width >= 320 && rect.height >= 260) {
-        setDeskSize({ w: Math.round(rect.width), h: Math.round(rect.height) });
+      if (rect.width >= 260 && rect.height >= 220) {
+        setBoxSize((prev) =>
+          Math.abs(prev.w - rect.width) > 2 || Math.abs(prev.h - rect.height) > 2
+            ? { w: Math.round(rect.width), h: Math.round(rect.height) }
+            : prev
+        );
       }
     };
     update();
@@ -555,11 +569,19 @@ export function TaperChartSvg({
     return () => ro.disconnect();
   }, []);
 
-  // 25 hourly candles on mobile = exact 24h window -> exact uniform +12h ticks [0, 12, 24]
-  const mobileCandles = candles.slice(-25);
-  const deskFocusIdx = hoverDeskIdx ?? activeIndex ?? candles.length - 1;
-  const mobFocusIdx = hoverMobIdx ?? mobileCandles.length - 1;
-  const focus = candles[Math.min(candles.length - 1, Math.max(0, deskFocusIdx))] || candles[candles.length - 1];
+  const isCompact = boxSize.w < 640;
+  const visibleCandles = useMemo(
+    () => (isCompact ? candles.slice(-25) : candles),
+    [isCompact, candles]
+  );
+  const offset = candles.length - visibleCandles.length;
+  const focusLocalIdx =
+    hoverIdx !== null
+      ? Math.min(visibleCandles.length - 1, Math.max(0, hoverIdx))
+      : activeIndex !== null && activeIndex !== undefined
+      ? Math.min(visibleCandles.length - 1, Math.max(0, activeIndex - offset))
+      : visibleCandles.length - 1;
+  const focus = visibleCandles[focusLocalIdx] || candles[candles.length - 1];
   const isFocusUp = focus.close >= focus.open;
   const basisBps =
     focus.close > 0 ? ((oracleMarkPrice - focus.close) / focus.close) * 10_000 : 0;
@@ -567,9 +589,8 @@ export function TaperChartSvg({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col w-full select-none bg-[#0B0D11]">
-      {/* Single-line OHLCV + Spot vs Pyth Mark provenance header */}
+      {/* Single-line OHLC + Pyth Oracle header */}
       <div className="h-7 px-3.5 border-b border-[#161A22] flex items-center justify-between gap-3 text-[11px] font-mono-num shrink-0 overflow-hidden">
-        {/* Desktop (>= sm) */}
         <div className="hidden sm:flex items-center gap-x-2.5 text-[#848E9C] whitespace-nowrap overflow-hidden min-w-0">
           <span className="text-[#5E6673]">{sourceLabel}</span>
           <span>
@@ -586,7 +607,7 @@ export function TaperChartSvg({
           </span>
           <span className="text-[#2B3240]">|</span>
           <span>
-            Pyth Oracle <span className="text-[#EAECEF]">{fmtAxisPrice(oracleMarkPrice)}</span>{" "}
+            Pyth <span className="text-[#EAECEF]">{fmtAxisPrice(oracleMarkPrice)}</span>{" "}
             <span className="text-[#5E6673]">
               ({basisBps >= 0 ? "+" : ""}
               {basisBps.toFixed(1)} bps)
@@ -599,22 +620,13 @@ export function TaperChartSvg({
           <span className="text-[#5E6673]">{focusTimeDisplay} UTC</span>
         </div>
 
-        {/* Mobile (< sm): Explicit Spot · Pyth Oracle (+basis) · Off-scale Entry + YES */}
         <div className="flex sm:hidden items-center gap-x-1.5 text-[#848E9C] whitespace-nowrap overflow-hidden min-w-0 text-[10.5px]">
           <span>
             Spot <span className={isFocusUp ? "text-[#0ECB81]" : "text-[#F6465D]"}>{fmtAxisPrice(focus.close)}</span>
           </span>
           <span className="text-[#2B3240]">·</span>
           <span>
-            Pyth <span className="text-[#EAECEF]">{fmtAxisPrice(oracleMarkPrice)}</span>{" "}
-            <span className="text-[#5E6673]">
-              ({basisBps >= 0 ? "+" : ""}
-              {basisBps.toFixed(0)}bp)
-            </span>
-          </span>
-          <span className="text-[#2B3240]">·</span>
-          <span>
-            Ent <span className="text-[#CBD5E1]">{fmtAxisPrice(entryPrice)}</span>
+            Pyth <span className="text-[#EAECEF]">{fmtAxisPrice(oracleMarkPrice)}</span>
           </span>
           <span className="text-[#2B3240]">|</span>
           <span>
@@ -635,47 +647,24 @@ export function TaperChartSvg({
         )}
       </div>
 
-      {/* Desktop 1:1 native-pixel responsive chart (>= md) */}
-      <div ref={deskBoxRef} className="hidden md:block flex-1 min-h-[340px] relative overflow-hidden">
+      {/* Single responsive SVG canvas (no duplicate desktop + mobile DOM mount) */}
+      <div ref={boxRef} className="flex-1 min-h-[284px] md:min-h-[340px] relative overflow-hidden">
         <ChartCanvas
-          candles={candles}
+          candles={visibleCandles}
           entryPrice={entryPrice}
           oracleMarkPrice={oracleMarkPrice}
           triggerProb={triggerProb}
           direction={direction}
           timeframe={timeframe}
-          W={deskSize.w}
-          H={deskSize.h}
-          padR={84}
-          compact={false}
-          focusIdx={deskFocusIdx}
-          onHover={setHoverDeskIdx}
-          onSelect={onSelectIndex}
-        />
-      </div>
-
-      {/* Dedicated 390px Mobile candlestick chart (< md) */}
-      <div className="md:hidden">
-        <ChartCanvas
-          candles={mobileCandles}
-          entryPrice={entryPrice}
-          oracleMarkPrice={oracleMarkPrice}
-          triggerProb={triggerProb}
-          direction={direction}
-          timeframe={timeframe}
-          W={382}
-          H={284}
-          padR={76}
-          compact={true}
-          focusIdx={mobFocusIdx}
-          onHover={setHoverMobIdx}
-          onSelect={
-            onSelectIndex
-              ? (i) => onSelectIndex(Math.max(0, candles.length - mobileCandles.length + i))
-              : undefined
-          }
+          W={boxSize.w}
+          H={isCompact ? 284 : boxSize.h}
+          padR={isCompact ? 76 : 84}
+          compact={isCompact}
+          focusIdx={focusLocalIdx}
+          onHover={setHoverIdx}
+          onSelect={onSelectIndex ? (i) => onSelectIndex(offset + i) : undefined}
         />
       </div>
     </div>
   );
-}
+});

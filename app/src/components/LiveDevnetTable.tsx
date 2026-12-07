@@ -24,7 +24,7 @@ export function LiveDevnetTable({ policies }: { policies: DevnetPolicyRow[] }) {
     <table className="w-full text-left border-collapse text-[12px]">
       <thead>
         <tr className="border-b border-[#181C25] text-[10.5px] text-[#5E6673] uppercase tracking-[0.04em]">
-          <th className="py-2.5 pl-4 pr-3 font-medium">Live Devnet PDA</th>
+          <th className="py-2.5 pl-4 pr-3 font-medium">Policy PDA</th>
           <th className="py-2.5 px-3 font-medium">Trigger / Min Depth</th>
           <th className="py-2.5 px-3 font-medium">Reduce Cap</th>
           <th className="py-2.5 px-3 font-medium">Mode / Copula</th>
