@@ -36,6 +36,7 @@ import { SpreadTicketPanel } from "@/components/SpreadTicketPanel";
 import { CascadeBacktestPanel } from "@/components/CascadeBacktestPanel";
 import { ConvexPayoffSvg } from "@/components/ConvexPayoffSvg";
 import { LiveBpfConsole } from "@/components/LiveBpfConsole";
+import { ShockMatrixTable } from "@/components/ShockMatrixTable";
 
 const WalletMultiButton = dynamic(
   () => import("@solana/wallet-adapter-react-ui").then((m) => m.WalletMultiButton),
@@ -1141,6 +1142,30 @@ export default function TaperTerminalPage() {
     return 48500 + totalPnl;
   }, [telemetry.markets]);
 
+  const liveMarginHealth = useMemo(() => {
+    // Compute live Drift-style Maintenance Margin Health % = clamp(0..99, (equity - 5% maint) / equity)
+    const seenMkts = new Set<string>();
+    let totalNotional = 0;
+    for (const r of rules) {
+      if (seenMkts.has(r.market)) continue;
+      seenMkts.add(r.market);
+      const px =
+        r.market === "SOL-PERP"
+          ? telemetry.markets.SOL
+          : r.market === "BTC-PERP"
+          ? telemetry.markets.BTC
+          : telemetry.markets.ETH;
+      totalNotional += r.baseSize * px;
+    }
+    const maintBefore = totalNotional * 0.05;
+    const eq = Math.max(100, accountEquity);
+    const beforePct = Math.round(Math.max(0, Math.min(99, ((eq - maintBefore) / eq) * 100)));
+    const cutNotional = ticketCutBase * activeMark;
+    const maintAfter = Math.max(0, totalNotional - cutNotional) * 0.05;
+    const afterPct = Math.round(Math.max(0, Math.min(99, ((eq - maintAfter) / eq) * 100)));
+    return { beforePct, afterPct, totalNotional };
+  }, [rules, telemetry.markets, accountEquity, ticketCutBase, activeMark]);
+
   const assetTicker = selectedRule.market.replace("-PERP", "");
 
   async function handleSubmitTicket(e: React.FormEvent) {
@@ -1670,7 +1695,21 @@ export default function TaperTerminalPage() {
               <div className="text-[10px] text-[#5E6673] font-sans uppercase tracking-[0.04em]">
                 <span className="hidden sm:inline">Margin </span>Health
               </div>
-              <div className="text-[12px] text-[#EAECEF]">62%</div>
+              <div
+                className={`text-[12px] ${
+                  liveMarginHealth.beforePct >= 65
+                    ? "text-[#0ECB81]"
+                    : liveMarginHealth.beforePct >= 35
+                    ? "text-[#F0B90B]"
+                    : "text-[#F6465D]"
+                }`}
+                title={`Total Portfolio Notional: $${Math.round(liveMarginHealth.totalNotional).toLocaleString()} · After cut: ${liveMarginHealth.afterPct}%`}
+              >
+                {liveMarginHealth.beforePct}%
+                {liveMarginHealth.afterPct > liveMarginHealth.beforePct && (
+                  <span className="text-[10.5px] text-[#687282]"> → {liveMarginHealth.afterPct}%</span>
+                )}
+              </div>
             </div>
 
             {(() => {
@@ -2104,6 +2143,15 @@ export default function TaperTerminalPage() {
                       cutBase={ticketCutBase}
                       currentProb={displayProb}
                       effectiveL={effectiveL}
+                      hedgeSpendUsdg={hedgeSpendUsdg}
+                    />
+                    <ShockMatrixTable
+                      side={selectedRule.side}
+                      baseSize={selectedRule.baseSize}
+                      markPrice={activeMark}
+                      liqPrice={selectedRule.liqPrice}
+                      cutBase={ticketCutBase}
+                      currentProb={displayProb}
                       hedgeSpendUsdg={hedgeSpendUsdg}
                     />
                     <div className="grid grid-cols-2 gap-2 font-mono-num text-[11px]">
@@ -2636,8 +2684,33 @@ export default function TaperTerminalPage() {
                     ))}
                   </div>
                 </div>
-                <div className="p-2.5 rounded-[5px] bg-[#141821] border border-[#1E232D] text-[11.5px] text-[#848E9C]">
-                  Atomic <span className="font-mono-num text-[#EAECEF]">buy_outcome_tokens + swap</span> via PREDICT Spark pm-AMM.
+                <div className="p-2.5 rounded-[5px] bg-[#141821] border border-[#1E232D] space-y-1.5 text-[11px] text-[#848E9C]">
+                  <div>
+                    V4 Atomic CPI:{" "}
+                    <span className="font-mono-num text-[#EAECEF]">
+                      execute_pm_amm_auto_hedge
+                    </span>{" "}
+                    (<span className="font-mono-num">buy_outcome_tokens + swap</span>) gated by Gaussian depth +{" "}
+                    <span className="font-mono-num text-[#0ECB81]">min_total_yes_out</span>.
+                  </div>
+                  <div className="flex items-center justify-between font-mono-num text-[10.5px] pt-1 border-t border-[#1E2533]">
+                    <a
+                      href="https://explorer.solana.com/tx/3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA?cluster=devnet"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[#0ECB81] hover:underline"
+                    >
+                      Live Devnet CPI (+68.86 YES) ↗
+                    </a>
+                    <a
+                      href="https://explorer.solana.com/tx/epd65JrYzFJMxhniT5xbhtTedi9Ew7ArPACJq7fXyP2HpGe8KvSb4ktRzd4VGQ3VUQmXN9eJ1P2rN4413XpyKen?cluster=devnet"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[#60A5FA] hover:underline"
+                    >
+                      1-Click Reclaim YES ↗
+                    </a>
+                  </div>
                 </div>
               </div>
             )}

@@ -468,3 +468,34 @@ export function buildRevokeSpreadPolicyIx(owner: PublicKey, spreadPda: PublicKey
     data: Buffer.from(REVOKE_SPREAD_POLICY_DISC),
   });
 }
+
+const EXEC_PM_AMM_AUTO_HEDGE_DISC = Uint8Array.from([35, 85, 172, 167, 18, 44, 230, 94]);
+const RECLAIM_DELEGATE_TOKENS_DISC = Uint8Array.from([55, 69, 58, 188, 109, 15, 99, 174]);
+
+/** Builds V4 `policy_guardian::reclaim_delegate_tokens` (owner-only non-custodial SPL withdrawal). */
+export function buildReclaimDelegateTokensIx(params: {
+  owner: PublicKey;
+  subAccountId: number;
+  delegateTokenAccount: PublicKey;
+  ownerDestinationAccount: PublicKey;
+  amount: bigint;
+}): TransactionInstruction {
+  const delegatePda = deriveDelegatePda(params.owner, params.subAccountId);
+  const data = new Uint8Array(18);
+  data.set(RECLAIM_DELEGATE_TOKENS_DISC, 0);
+  writeU16LE(data, 8, params.subAccountId);
+  writeU64LE(data, 10, params.amount);
+  return new TransactionInstruction({
+    programId: POLICY_GUARDIAN_PROGRAM_ID,
+    keys: [
+      { pubkey: params.owner, isSigner: true, isWritable: false },
+      { pubkey: delegatePda, isSigner: false, isWritable: false },
+      { pubkey: params.delegateTokenAccount, isSigner: false, isWritable: true },
+      { pubkey: params.ownerDestinationAccount, isSigner: false, isWritable: true },
+      { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from(data),
+  });
+}
+
+export { EXEC_PM_AMM_AUTO_HEDGE_DISC };
