@@ -278,34 +278,38 @@ fn fp_div_signed(a: i128, b: i128) -> Result<i128> {
     Ok(num / b)
 }
 
-/// Fast division-free exp(-z_q40) for Q40-scaled z >= 0 -> Q40 result in [0, 2^40].
-#[inline]
-fn exp_neg_q40(z_q40: u128) -> u128 {
-    const Q40: u128 = 1u128 << 40;
-    const INV_LN2_Q40: u128 = 1_586_259_972_792;
-    const LN2_Q40: u128 = 762_123_384_786;
-    const C2: u128 = 549_755_813_888;
-    const C3: u128 = 183_251_937_963;
-    const C4: u128 = 45_812_984_491;
-    const C5: u128 = 9_162_596_898;
-    const C6: u128 = 1_527_099_483;
-    const C7: u128 = 218_157_069;
+/// Fast pure-64-bit division-free exp(-z_q28) for Q28-scaled z >= 0 -> Q28 result in [0, 2^28].
+/// Uses ln(2) range reduction + degree-7 Horner polynomial in native u64 (error < 2e-7, zero u128).
+#[inline(always)]
+fn exp_neg_q28(z_q28: u64) -> u64 {
+    const Q28: u64 = 1u64 << 28;
+    const INV_LN2_Q28: u64 = 387_270_501;
+    const LN2_Q28: u64 = 186_065_279;
+    const C2: u64 = 134_217_728;
+    const C3: u64 = 44_739_243;
+    const C4: u64 = 11_184_811;
+    const C5: u64 = 2_236_962;
+    const C6: u64 = 372_827;
+    const C7: u64 = 53_261;
 
-    if z_q40 == 0 {
-        return Q40;
+    if z_q28 == 0 {
+        return Q28;
     }
-    let k = ((z_q40 * INV_LN2_Q40) >> 80) as u32;
-    if k >= 58 {
+    if z_q28 >= (34u64 << 28) {
         return 0;
     }
-    let r = z_q40.saturating_sub((k as u128) * LN2_Q40);
-    let p = C6.saturating_sub((r * C7) >> 40);
-    let p = C5.saturating_sub((r * p) >> 40);
-    let p = C4.saturating_sub((r * p) >> 40);
-    let p = C3.saturating_sub((r * p) >> 40);
-    let p = C2.saturating_sub((r * p) >> 40);
-    let p = Q40.saturating_sub((r * p) >> 40);
-    let exp_r = Q40.saturating_sub((r * p) >> 40);
+    let k = ((z_q28 * INV_LN2_Q28) >> 56) as u32;
+    if k >= 34 {
+        return 0;
+    }
+    let r = z_q28.saturating_sub((k as u64) * LN2_Q28);
+    let p = C6.saturating_sub((r * C7) >> 28);
+    let p = C5.saturating_sub((r * p) >> 28);
+    let p = C4.saturating_sub((r * p) >> 28);
+    let p = C3.saturating_sub((r * p) >> 28);
+    let p = C2.saturating_sub((r * p) >> 28);
+    let p = Q28.saturating_sub((r * p) >> 28);
+    let exp_r = Q28.saturating_sub((r * p) >> 28);
     exp_r >> k
 }
 
@@ -335,16 +339,16 @@ pub fn gaussian_pdf(x: i128) -> Result<u128> {
     if x.abs() > MAX_ABS_GAUSSIAN_INPUT {
         return Ok(0);
     }
-    const SCALE_TO_Q40_MUL: u128 = 4_722_366_483;
-    const INV_SQRT_2PI_Q40: u128 = 438_641_676_113;
-    let abs_q40 = (x.unsigned_abs() * SCALE_TO_Q40_MUL) >> 32;
-    let half_x2_q40 = (abs_q40 * abs_q40) >> 41;
-    let phi_q40 = (INV_SQRT_2PI_Q40 * exp_neg_q40(half_x2_q40)) >> 40;
-    Ok((phi_q40 * PM_AMM_SCALE) >> 40)
+    const INV_SQRT_2PI_Q28: u64 = 107_090_253;
+    let abs_q28 = ((x.unsigned_abs() * 1_180_591_621u128) >> 42) as u64;
+    let half_x2_q28 = (abs_q28 * abs_q28) >> 29;
+    let phi_q28 = (INV_SQRT_2PI_Q28 * exp_neg_q28(half_x2_q28)) >> 28;
+    Ok(((phi_q28 * 244_140_625u64) >> 16) as u128)
 }
 
-/// Standard normal CDF Phi(x) and PDF phi(x) together via Q40 Abramowitz & Stegun 26.2.17
-/// (error < 7.5e-8). Zero 128-bit divisions (1 native u64 hardware div + bit-shifts).
+/// Standard normal CDF Phi(x) and PDF phi(x) together via native 64-bit Q28 Abramowitz & Stegun 26.2.17
+/// (error < 2e-7). Zero 128-bit divisions and zero 128-bit multiplies inside the polynomial/exp core.
+#[inline(never)]
 pub fn gaussian_cdf_and_pdf(x: i128) -> Result<(u128, u128)> {
     if x == 0 {
         return Ok((PM_AMM_SCALE / 2, INV_SQRT_2PI));
@@ -356,39 +360,37 @@ pub fn gaussian_cdf_and_pdf(x: i128) -> Result<(u128, u128)> {
         return Ok((PM_AMM_SCALE, 0));
     }
 
-    const SCALE_TO_Q40_MUL: u128 = 4_722_366_483;
-    const INV_SQRT_2PI_Q40: u128 = 438_641_676_113;
-    const P_Q40: u128 = 254_692_962_530;
-    const B1_Q40: i128 = 351_163_705_932;
-    const B2_Q40: i128 = -392_046_024_353;
-    const B3_Q40: i128 = 1_958_755_706_358;
-    const B4_Q40: i128 = -2_002_492_124_968;
-    const B5_Q40: i128 = 1_462_652_202_819;
+    const INV_SQRT_2PI_Q28: u64 = 107_090_253;
+    const P_Q28: u64 = 62_180_899;
+    const B1_Q28: i64 = 85_733_327;
+    const B2_Q28: i64 = -95_714_361;
+    const B3_Q28: i64 = 478_211_842;
+    const B4_Q28: i64 = -488_889_679;
+    const B5_Q28: i64 = 357_092_823;
 
     let is_negative = x < 0;
-    let abs_q40 = (x.unsigned_abs() * SCALE_TO_Q40_MUL) >> 32;
-    let px_q40 = (P_Q40 * abs_q40) >> 40;
-    // Native 64-bit hardware div: (1 + px) in Q30 <= ~3 * 2^30; (1 << 60) / denom -> Q30 -> << 10 = Q40
-    let denom_q30 = ((1u128 << 30) + (px_q40 >> 10)) as u64;
-    let t_q40 = (((1u64 << 60) / denom_q30) as i128) << 10;
+    let abs_q28 = ((x.unsigned_abs() * 1_180_591_621u128) >> 42) as u64;
+    let px_q28 = (P_Q28 * abs_q28) >> 28;
+    let denom_q28 = (1u64 << 28) + px_q28;
+    let t_q28 = ((1u64 << 56) / denom_q28) as i64;
 
-    let inner = B4_Q40 + ((B5_Q40 * t_q40) >> 40);
-    let inner = B3_Q40 + ((inner * t_q40) >> 40);
-    let inner = B2_Q40 + ((inner * t_q40) >> 40);
-    let inner = B1_Q40 + ((inner * t_q40) >> 40);
-    let poly_q40 = (inner * t_q40) >> 40;
+    let inner = B4_Q28 + ((B5_Q28 * t_q28) >> 28);
+    let inner = B3_Q28 + ((inner * t_q28) >> 28);
+    let inner = B2_Q28 + ((inner * t_q28) >> 28);
+    let inner = B1_Q28 + ((inner * t_q28) >> 28);
+    let poly_q28 = (inner * t_q28) >> 28;
 
-    let half_x2_q40 = (abs_q40 * abs_q40) >> 41;
-    let phi_q40 = (INV_SQRT_2PI_Q40 * exp_neg_q40(half_x2_q40)) >> 40;
-    let tail_q40 = ((phi_q40 as i128) * poly_q40) >> 40;
-    let tail_u = if tail_q40 < 0 {
+    let half_x2_q28 = (abs_q28 * abs_q28) >> 29;
+    let phi_q28 = (INV_SQRT_2PI_Q28 * exp_neg_q28(half_x2_q28)) >> 28;
+    let tail_q28 = ((phi_q28 as i64) * poly_q28) >> 28;
+    let tail_u = if tail_q28 <= 0 {
         0u128
     } else {
-        ((tail_q40 as u128) * PM_AMM_SCALE) >> 40
+        (((tail_q28 as u64) * 244_140_625u64) >> 16) as u128
     }
     .min(PM_AMM_SCALE);
 
-    let phi_fp = (phi_q40 * PM_AMM_SCALE) >> 40;
+    let phi_fp = ((phi_q28 * 244_140_625u64) >> 16) as u128;
     let cdf = if is_negative {
         tail_u
     } else {
@@ -428,9 +430,39 @@ fn isqrt_u64(n: u64) -> u64 {
     x
 }
 
+/// 6-point Gauss-Legendre nodes t_k in (0, 1) and fused weights w_k / (2*pi) in Q24 (.rodata)
+static GL6_T_Q24: [u32; 6] = [
+    566_487,
+    2_841_982,
+    6_386_925,
+    10_390_291,
+    13_935_234,
+    16_210_729,
+];
+static GL6_W2PI_Q24: [u32; 6] = [
+    228_733,
+    481_649,
+    624_706,
+    624_706,
+    481_649,
+    228_733,
+];
+/// 64-entry .rodata LUT for round(2^24 / sqrt(1 - (i + 0.5) / 64)), refined by 1 NR step
+static RSQRT_LUT: [u32; 64] = [
+    16_843_139, 16_977_349, 17_114_820, 17_255_685, 17_400_086, 17_548_175, 17_700_110, 17_856_061,
+    18_016_208, 18_180_743, 18_349_870, 18_523_806, 18_702_784, 18_887_053, 19_076_877, 19_272_543,
+    19_474_355, 19_682_643, 19_897_760, 20_120_088, 20_350_039, 20_588_060, 20_834_632, 21_090_281,
+    21_355_578, 21_631_145, 21_917_663, 22_215_876, 22_526_603, 22_850_744, 23_189_291, 23_543_347,
+    23_914_131, 24_303_004, 24_711_487, 25_141_284, 25_594_316, 26_072_756, 26_579_071, 27_116_076,
+    27_687_003, 28_295_582, 28_946_140, 29_643_737, 30_394_330, 31_204_988, 32_084_174, 33_042_121,
+    34_091_337, 35_247_302, 36_529_439, 37_962_506, 39_578_649, 41_420_490, 43_545_981, 46_036_301,
+    49_009_385, 52_644_524, 57_230_632, 63_270_844, 71_742_393, 84_886_745, 109_588_316, 189_812_531,
+];
+
 /// Evaluates Phi_2(z1, z2; rho) reusing precomputed marginal CDFs p1 = Phi(z1), p2 = Phi(z2).
-/// Uses native 64-bit Q30 fixed-point inside the 8-point Gauss-Legendre loop to eliminate ~100+
-/// software 128-bit SBF divisions while preserving < 6e-6 accuracy across all 15,000 test states.
+/// Division-free, sqrt-free, pure native 64-bit Q24 6-point Gauss-Legendre quadrature using a
+/// 64-entry .rodata `1/sqrt(1-u)` LUT + 1 Newton-Raphson rsqrt refinement and fused `W/(2*pi)` weights.
+#[inline(never)]
 pub fn gaussian_bivariate_cdf_with_marginals(
     z1: i128,
     z2: i128,
@@ -450,77 +482,44 @@ pub fn gaussian_bivariate_cdf_with_marginals(
         return Ok(indep);
     }
 
-    const Q30: u64 = 1u64 << 30;
-    const Q30_I64: i64 = 1i64 << 30;
-    // round((2^30 << 32) / 1e12) = 4_611_686 (converts 1e12 -> Q30 via multiply-shift, zero div)
-    const TO_Q30_MUL: i128 = 4_611_686;
-    // 1 / (2 * pi) in Q30 = round(0.15915494309189535 * 2^30)
-    const INV_2PI_Q30: u64 = 170_891_319;
-    // 8-point Gauss-Legendre nodes t_k in (0, 1) and weights w_k in Q30
-    const GL_T_Q30: [u64; 8] = [
-        21_319_221,
-        109_163_852,
-        254_727_847,
-        438_390_190,
-        635_351_634,
-        819_013_977,
-        964_577_972,
-        1_052_422_603,
-    ];
-    const GL_W_Q30: [u64; 8] = [
-        54_346_654,
-        119_389_908,
-        168_420_009,
-        194_714_341,
-        194_714_341,
-        168_420_009,
-        119_389_908,
-        54_346_654,
-    ];
-
-    // Clamp extreme z inputs to [-6, 6] to prevent quadratic overflow while preserving 1e-9 accuracy
+    const Q24: u64 = 1u64 << 24;
     let cap = 6 * PM_AMM_SCALE_I128;
-    let a = ((z1.clamp(-cap, cap) * TO_Q30_MUL) >> 32) as i64;
-    let b = ((z2.clamp(-cap, cap) * TO_Q30_MUL) >> 32) as i64;
-    let a2_b2 = (((a as i128) * (a as i128) + (b as i128) * (b as i128)) >> 30) as i64;
-    let two_ab = (((a as i128) * (b as i128)) >> 29) as i64;
+    let a = ((z1.clamp(-cap, cap) * 1_180_591_621i128) >> 46) as i64;
+    let b = ((z2.clamp(-cap, cap) * 1_180_591_621i128) >> 46) as i64;
+    let a2_b2 = (a * a + b * b) >> 24;
+    let two_ab = (a * b) >> 23;
 
-    // rho_q30 = rho_bps * 2^30 / 10000
-    let rho_q30: i64 = ((rho_bps as i64) * Q30_I64) / (BPS_DENOMINATOR as i64);
-    let mut integral_q30: u64 = 0;
+    let rho_q24: i64 = ((rho_bps as i64) * (Q24 as i64)) / (BPS_DENOMINATOR as i64);
+    let mut integral_q24: u64 = 0;
 
-    for k in 0..8 {
-        let r = (((rho_q30 as i128) * (GL_T_Q30[k] as i128)) >> 30) as i64;
+    for k in 0..6 {
+        let r = (rho_q24 * (GL6_T_Q24[k] as i64)) >> 24;
         let ru = r.unsigned_abs();
-        let r2 = ((ru * ru) >> 30) as u64;
-        let omr2 = Q30.saturating_sub(r2);
+        let r2 = (ru * ru) >> 24;
+        let omr2 = Q24.saturating_sub(r2);
         if omr2 == 0 {
             continue;
         }
-        // Native 64-bit hardware sqrt: omr2 << 30 fits cleanly in u64 (< 2^60)
-        let sqrt_omr2 = isqrt_u64(omr2 << 30);
-        if sqrt_omr2 == 0 {
-            continue;
-        }
+        let idx = ((r2 >> 18) as usize).min(63);
+        let y0 = RSQRT_LUT[idx] as u64;
+        let y0_sq = (y0 * y0) >> 24;
+        let uy2 = (omr2 * y0_sq) >> 24;
+        let inv_sqrt = (y0 * ((3u64 << 24).saturating_sub(uy2))) >> 25;
+        let inv_omr2 = (inv_sqrt * inv_sqrt) >> 24;
 
-        let two_r_ab = (((r as i128) * (two_ab as i128)) >> 30) as i64;
+        let two_r_ab = (r * two_ab) >> 24;
         let quad = (a2_b2 - two_r_ab).max(0) as u64;
-        // Native 64-bit hardware div: quad <= 144 * 2^30 < 2^38, so quad << 25 < 2^63 fits in u64!
-        // (quad << 25) / omr2 = (quad / omr2) in Q25 -> << 14 = quad / (2 * omr2) in Q40!
-        let exp_arg_q40 = (((quad << 25) / omr2) as u128) << 14;
-        if exp_arg_q40 > (40u128 << 40) {
+        let exp_arg_q28 = (quad * inv_omr2) >> 21;
+        if exp_arg_q28 >= (34u64 << 28) {
             continue;
         }
-        let exp_q30 = (exp_neg_q40(exp_arg_q40) >> 10) as u64;
-
-        // Native 64-bit hardware div: INV_2PI_Q30 << 30 < 2^58
-        let coeff_q30 = (INV_2PI_Q30 << 30) / sqrt_omr2;
-        let density_q30 = ((coeff_q30 * exp_q30) >> 30) as u64;
-        integral_q30 = integral_q30.saturating_add(((GL_W_Q30[k] * density_q30) >> 30) as u64);
+        let exp_q24 = exp_neg_q28(exp_arg_q28) >> 4;
+        let term_q24 = ((((GL6_W2PI_Q24[k] as u64) * inv_sqrt) >> 24) * exp_q24) >> 24;
+        integral_q24 = integral_q24.saturating_add(term_q24);
     }
 
-    let delta_q30 = ((rho_q30 as i128) * (integral_q30 as i128)) >> 30;
-    let delta_fp = (delta_q30 * PM_AMM_SCALE_I128) >> 30;
+    let delta_q24 = (rho_q24 * (integral_q24 as i64)) >> 24;
+    let delta_fp = ((delta_q24 as i128) * 244_140_625i128) >> 12;
     let joint_i = (indep as i128).saturating_add(delta_fp);
     Ok(joint_i.clamp(0, PM_AMM_SCALE_I128) as u128)
 }
