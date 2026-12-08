@@ -10,7 +10,7 @@
   - **11/11 on-chain attack rejections** verified on Devnet (see [SECURITY.md](SECURITY.md)).
 - **Drift reduce-only IOC fill proof (`+5.0 → +3.0 SOL`):** Verified on a pinned `solana-test-validator` running unmodified production `drift.so` + `pm_amm.so` + `policy_guardian.so` (`scripts/e2e-real-drift-production.ts`, 8/8 passing) because Drift Devnet's `SOL-PERP` Pyth Lazer oracle (`3m6i4RFW…`) halted on `2026-11-08`.
 - **Zero-wallet verification:** Open **Safety Tests** in the terminal (`Shift+5`), or run `pnpm verify` (51/51 live Devnet checks) and `pnpm scan`.
-- **Demo walkthrough:** [taper-demo.mp4](assets/demo/taper-demo.mp4) (1:42, 1080p @ 60fps narrated walkthrough with kinetic captions).
+- **Demo walkthrough:** [taper-demo.mp4](assets/demo/taper-demo.mp4) (1:34, 1080p live browser recording with narrated walkthrough).
 
 ![Taper Terminal — Event-Aware Drift Perp Risk Sleeve](assets/screenshots/terminal-hero.png)
 
