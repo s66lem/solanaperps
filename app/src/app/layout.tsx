@@ -19,11 +19,12 @@ const jetbrainsMono = JetBrains_Mono({
 
 const metadataBaseUrl =
   process.env.NEXT_PUBLIC_APP_URL ||
-  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+  (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "https://taper.salem.rip");
 
 export const metadata: Metadata = {
   metadataBase: new URL(metadataBaseUrl),
   title: "Taper — Event-Aware Perp Protection",
+  icons: { icon: "/icon.svg" },
   description:
     "Non-custodial Solana perp risk terminal bridging Drift Protocol v2 and PREDICT Spark Gaussian pm-AMM markets.",
   openGraph: {

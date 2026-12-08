@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const DRIFT_PROGRAM_ID = new PublicKey("dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH");
 const USER_DISC = Buffer.from([159, 117, 95, 227, 239, 151, 58, 236]);

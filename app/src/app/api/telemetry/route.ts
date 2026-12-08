@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 interface LiveDevnetPoolEntry {
   pubkey: string;

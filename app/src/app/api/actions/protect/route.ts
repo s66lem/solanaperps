@@ -7,6 +7,7 @@ import {
 } from "@/lib/policyGuardianTx";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const BLINK_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -25,6 +26,12 @@ export async function OPTIONS() {
 
 export async function GET(req: NextRequest) {
   const { searchParams, origin } = new URL(req.url);
+  const fwdHost = req.headers.get("x-forwarded-host");
+  const fwdProto = req.headers.get("x-forwarded-proto") || "https";
+  const baseOrigin = (
+    process.env.NEXT_PUBLIC_APP_URL ||
+    (fwdHost ? `${fwdProto}://${fwdHost}` : origin)
+  ).replace(/\/+$/, "");
   const market = searchParams.get("market") || "SOL-PERP";
   const trigger = Math.min(95, Math.max(5, Number(searchParams.get("trigger") || 70)));
   const cut = Math.max(0.1, Number(searchParams.get("cut") || 4.5));
@@ -33,7 +40,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       type: "action",
-      icon: `${origin}/icon.svg`,
+      icon: `${baseOrigin}/icon.svg`,
       title: `Taper: Protect ${market} on Drift`,
       description: `Non-custodial reduce-only Drift v2 Policy PDA gated by live PREDICT Spark pm-AMM Gaussian depth (≥$${minDepth} floor, 4-slot arm delay, Pyth ±2% slip cap).`,
       label: `Arm -${cut} ${market.replace("-PERP", "")} @ ≥${trigger}% YES`,
@@ -41,11 +48,11 @@ export async function GET(req: NextRequest) {
         actions: [
           {
             label: `Arm -${cut} ${market.replace("-PERP", "")} (≥${trigger}%)`,
-            href: `${origin}/api/actions/protect?market=${encodeURIComponent(market)}&trigger=${trigger}&cut=${cut}&minDepth=${minDepth}`,
+            href: `${baseOrigin}/api/actions/protect?market=${encodeURIComponent(market)}&trigger=${trigger}&cut=${cut}&minDepth=${minDepth}`,
           },
           {
             label: "Arm Custom Trigger",
-            href: `${origin}/api/actions/protect?market=${encodeURIComponent(market)}&trigger={trigger}&cut={cut}&minDepth=${minDepth}`,
+            href: `${baseOrigin}/api/actions/protect?market=${encodeURIComponent(market)}&trigger={trigger}&cut={cut}&minDepth=${minDepth}`,
             parameters: [
               { name: "trigger", label: "YES Probability Trigger (%)", required: true },
               { name: "cut", label: `Reduce-Only Size (${market.replace("-PERP", "")})`, required: true },

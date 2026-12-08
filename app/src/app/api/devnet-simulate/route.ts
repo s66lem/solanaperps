@@ -17,6 +17,7 @@ import {
 import { PM_AMM_PROGRAM_ID, POLICY_GUARDIAN_PROGRAM_ID } from "@/lib/pmAmm";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const DEVNET_RPC = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
 const DEMO_OWNER = new PublicKey("93enfoHfoKS8Ap8vkpd89Hv36q71ZdBo7yybwJ2zbVyu");
