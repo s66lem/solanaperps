@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "taper",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "routes": [
+    {
+      "pattern": "taper.salem.rip",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "NEXT_PUBLIC_APP_URL": "https://taper.salem.rip",
+    "SOLANA_RPC_URL": "https://solana-devnet.api.onfinality.io/public",
+    "MAINNET_READONLY_RPC_URL": "https://solana-rpc.publicnode.com"
+  }
+}

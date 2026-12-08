@@ -22,21 +22,25 @@ let cachedTelemetry: { at: number; payload: Record<string, unknown> } | null = n
 let inflightTelemetry: Promise<Record<string, unknown>> | null = null;
 
 function readEnvLocal(): Record<string, string> {
-  const candidates = [
-    path.resolve(process.cwd(), "../.env.local"),
-    path.resolve(process.cwd(), ".env.local"),
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) {
-      const out: Record<string, string> = {};
-      for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
-        const t = line.trim();
-        if (!t || t.startsWith("#")) continue;
-        const eq = t.indexOf("=");
-        if (eq > 0) out[t.slice(0, eq).trim()] = t.slice(eq + 1).trim();
+  try {
+    const candidates = [
+      path.resolve(process.cwd(), "../.env.local"),
+      path.resolve(process.cwd(), ".env.local"),
+    ];
+    for (const p of candidates) {
+      if (fs.existsSync(p)) {
+        const out: Record<string, string> = {};
+        for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || t.startsWith("#")) continue;
+          const eq = t.indexOf("=");
+          if (eq > 0) out[t.slice(0, eq).trim()] = t.slice(eq + 1).trim();
+        }
+        return out;
       }
-      return out;
     }
+  } catch {
+    // Serverless / Cloudflare Workers runtime uses process.env directly
   }
   return {};
 }
@@ -92,9 +96,14 @@ export async function GET() {
 
 async function buildTelemetryPayload(): Promise<Record<string, unknown>> {
   const env = readEnvLocal();
-  const orbitflareUrl = process.env.ORBITFLARE_RPC_URL || env.ORBITFLARE_RPC_URL || "https://api.mainnet-beta.solana.com";
+  const orbitflareUrl =
+    process.env.ORBITFLARE_RPC_URL ||
+    env.ORBITFLARE_RPC_URL ||
+    process.env.MAINNET_READONLY_RPC_URL ||
+    env.MAINNET_READONLY_RPC_URL ||
+    "https://solana-rpc.publicnode.com";
   const devnetUrl = process.env.SOLANA_RPC_URL || env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
-  const usingOrbitFlare = Boolean(process.env.ORBITFLARE_RPC_URL || env.ORBITFLARE_RPC_URL);
+  const usingOrbitFlare = /orbitflare/i.test(orbitflareUrl);
 
   const mainnetAccounts = [
     "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE", // Pyth SOL/USD
@@ -121,13 +130,14 @@ async function buildTelemetryPayload(): Promise<Record<string, unknown>> {
       ETH: { funding1hPct: 0.0025, fundingAprPct: 2.2, basisBps: 6, live: false },
     };
     try {
-      const [slotResp, acctResp] = await Promise.all([
-        rpcCall(orbitflareUrl, "getSlot", [{ commitment: "confirmed" }]),
-        rpcCall(orbitflareUrl, "getMultipleAccounts", [mainnetAccounts, { encoding: "base64" }]),
+      const acctResp = await rpcCall(orbitflareUrl, "getMultipleAccounts", [
+        mainnetAccounts,
+        { encoding: "base64", commitment: "confirmed" },
       ]);
-      if (typeof slotResp.result === "number") {
-        slot = slotResp.result;
-        feedLatencyMs = slotResp.latencyMs;
+      const ctxSlot = acctResp.result?.context?.slot;
+      if (typeof ctxSlot === "number") {
+        slot = ctxSlot;
+        feedLatencyMs = acctResp.latencyMs;
         orbitflareOk = true;
       }
       const vals = acctResp.result?.value || [];
@@ -169,6 +179,27 @@ async function buildTelemetryPayload(): Promise<Record<string, unknown>> {
       driftFunding.ETH = parseDriftFunding(vals[5], driftFunding.ETH);
     } catch {
       // non-fatal
+    }
+    if (!orbitflareOk) {
+      try {
+        const fetchCb = async (pair: string, fb: number) => {
+          const r = await fetch(`https://api.exchange.coinbase.com/products/${pair}/ticker`, {
+            headers: { "User-Agent": "taper-terminal/1.0" },
+            signal: AbortSignal.timeout(3500),
+          });
+          if (!r.ok) return fb;
+          const j = (await r.json()) as { price?: string };
+          const p = Number(j.price);
+          return Number.isFinite(p) && p > 0 ? Number(p.toFixed(2)) : fb;
+        };
+        [solPriceUsd, btcPriceUsd, ethPriceUsd] = await Promise.all([
+          fetchCb("SOL-USD", solPriceUsd),
+          fetchCb("BTC-USD", btcPriceUsd),
+          fetchCb("ETH-USD", ethPriceUsd),
+        ]);
+      } catch {
+        // non-fatal
+      }
     }
     return { slot, feedLatencyMs, solPriceUsd, btcPriceUsd, ethPriceUsd, orbitflareOk, driftFunding };
   };

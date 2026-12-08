@@ -3,7 +3,7 @@ import { Connection, PublicKey } from "@solana/web3.js";
 
 export const dynamic = "force-dynamic";
 
-const DEVNET_RPC = process.env.SOLANA_RPC_URL || "https://api.devnet.solana.com";
+const getDevnetRpc = () => process.env.SOLANA_RPC_URL || "https://solana-devnet.api.onfinality.io/public";
 const POLICY_GUARDIAN_PROGRAM_ID = new PublicKey("EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc");
 const DRIFT_PROGRAM_ID = new PublicKey("dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH");
 const DEEP_FOMC_POOL = new PublicKey("4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut");
@@ -212,7 +212,7 @@ function decodeDriftUserPositions(data: Buffer | undefined): {
 
 const walletCache = new Map<string, { ts: number; data: unknown }>();
 let cachedFomcMints: { yesMint: PublicKey; collMint: PublicKey } | null = null;
-const devnetConn = new Connection(DEVNET_RPC, "confirmed");
+const devnetConn = new Connection(getDevnetRpc(), "confirmed");
 
 export async function GET(req: NextRequest) {
   try {

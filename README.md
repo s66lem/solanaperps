@@ -4,6 +4,7 @@
 
 **Taper cuts a Drift perpetual position when a PREDICT `pm-AMM` pool clears both your probability threshold and executable depth gate. Funds never leave your Drift subaccount. The delegate PDA can only reduce exposure—never add size or flip direction—and revoke takes one transaction.**
 
+- **Live Terminal & Solana Blink:** [taper.salem.rip](https://taper.salem.rip) · [Solana Blink (dial.to)](https://dial.to/?action=solana-action%3Ahttps%3A%2F%2Ftaper.salem.rip%2Fapi%2Factions%2Fprotect&cluster=devnet) (deployed on Cloudflare Workers; click **Safety Tests → Run all** with no wallet to run 8 live Solana Devnet simulations).
 - **Live on Solana Devnet (`EQZDeUDMPQKPnRBXpN93LrGnNGQdAVn6FabvP8RfLwxc`, latest upgrade [`36nwJMyk…c44Z`](https://explorer.solana.com/tx/36nwJMykLaWJtLNiPtm9cPY7RTFpvD7DuuSkMFeDVnWvrv1yUsAWsqdFG3cvTXbZsPGgysN3oRJWCPQTpzd2c44Z?cluster=devnet)):**
   - 2-pool Bivariate Gaussian Copula `arm_protection`: **8,095 CU** (`17.6×` reduction from `142,317 CU`, `4.05%` of Solana's default 200k CU budget).
   - Full dual-protocol CPI `PolicyGuardian → EwanSpark/pmAMM` (`buy_outcome_tokens` + `swap NO→YES` + `0.005 SOL` permissionless searcher bounty): **162,546 CU** (fits inside Solana's default 200k CU budget with `37.4k CU` headroom; live Devnet execution [`3ZFHTPu3…mvecCA`](https://explorer.solana.com/tx/3ZFHTPu3mbGhzmvEyYYFu1g2gh7kqXxpzENfYczf5fBpYwdFNTuaf4jvvbEBr33EbxkXy2mXkQQA4YhVFymvecCA?cluster=devnet) acquired `+68.86 YES` and paid `+0.005 SOL` to a stranger searcher).

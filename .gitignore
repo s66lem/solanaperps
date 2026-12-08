@@ -16,6 +16,8 @@ test-ledger/
 # Node / Next.js
 node_modules/
 .next/
+.open-next/
+.wrangler/
 out/
 dist/
 build/

@@ -24,20 +24,24 @@ const MARKET_META: Record<number, { symbol: string; ticker: string }> = {
 };
 
 function readEnvLocal(): Record<string, string> {
-  for (const p of [
-    path.resolve(process.cwd(), "../.env.local"),
-    path.resolve(process.cwd(), ".env.local"),
-  ]) {
-    if (fs.existsSync(p)) {
-      const out: Record<string, string> = {};
-      for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
-        const t = line.trim();
-        if (!t || t.startsWith("#")) continue;
-        const eq = t.indexOf("=");
-        if (eq > 0) out[t.slice(0, eq).trim()] = t.slice(eq + 1).trim();
+  try {
+    for (const p of [
+      path.resolve(process.cwd(), "../.env.local"),
+      path.resolve(process.cwd(), ".env.local"),
+    ]) {
+      if (fs.existsSync(p)) {
+        const out: Record<string, string> = {};
+        for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || t.startsWith("#")) continue;
+          const eq = t.indexOf("=");
+          if (eq > 0) out[t.slice(0, eq).trim()] = t.slice(eq + 1).trim();
+        }
+        return out;
       }
-      return out;
     }
+  } catch {
+    // Serverless / Cloudflare Workers runtime uses process.env directly
   }
   return {};
 }
@@ -190,8 +194,10 @@ export async function GET(req: NextRequest) {
     const rpcUrl =
       process.env.ORBITFLARE_RPC_URL ||
       env.ORBITFLARE_RPC_URL ||
-      "https://api.mainnet-beta.solana.com";
-    const usingOrbitFlare = Boolean(process.env.ORBITFLARE_RPC_URL || env.ORBITFLARE_RPC_URL);
+      process.env.MAINNET_READONLY_RPC_URL ||
+      env.MAINNET_READONLY_RPC_URL ||
+      "https://solana-rpc.publicnode.com";
+    const usingOrbitFlare = /orbitflare/i.test(rpcUrl);
 
     const { searchParams } = new URL(req.url);
     const cacheHeaders = {

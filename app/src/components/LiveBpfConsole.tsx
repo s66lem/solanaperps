@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import type { DevnetSimScenario } from "@/app/api/devnet-simulate/route";
+import { runDevnetSimulation, type DevnetSimScenario } from "@/lib/devnetSimulate";
 
 interface SimResponse {
   cluster: string;
@@ -41,14 +41,20 @@ export function LiveBpfConsole() {
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   async function execOne(scenario: DevnetSimScenario): Promise<SimResponse | null> {
-    const res = await fetch("/api/devnet-simulate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scenario }),
-    });
-    const json = (await res.json()) as SimResponse;
-    if (!res.ok || json.error) {
-      throw new Error(json.error || `HTTP ${res.status}`);
+    const directRpc = process.env.NEXT_PUBLIC_RPC_URL || "https://api.devnet.solana.com";
+    let json: SimResponse;
+    try {
+      json = await runDevnetSimulation(scenario, directRpc);
+    } catch {
+      const res = await fetch("/api/devnet-simulate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario }),
+      });
+      json = (await res.json()) as SimResponse;
+      if (!res.ok || json.error) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
     }
     setSuiteResults((prev) => ({ ...prev, [scenario]: json }));
     return json;
